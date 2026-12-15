@@ -11,7 +11,10 @@
 #include "app/solar_panel.hpp"
 #include "app/styles_panel.hpp"
 #include "app/text_panel.hpp"
+#include "app/unit_display.hpp"
+#include "automation/entity_search_text.hpp"
 #include "core/groups.hpp"
+#include "core/wall_rooms.hpp"
 #include <QAction>
 #include <QComboBox>
 #include <QDialog>
@@ -32,6 +35,7 @@
 namespace sketchy {
 namespace {
 Id identity(QTreeWidgetItem *item) { return item ? item->data(0, Qt::UserRole).toULongLong() : 0; }
+bool hasIdentity(QTreeWidgetItem *item) { return item && item->data(0, Qt::UserRole).isValid(); }
 QString sid(Id id) { return QString::number(id); }
 class AdaptiveButtons final : public QObject {
     QGridLayout *grid_;
@@ -94,7 +98,8 @@ class HierarchyTree : public QTreeWidget {
     QMimeData *mimeData(const QList<QTreeWidgetItem *> &rows) const override {
         dragged_.clear();
         for (auto *item : rows)
-            dragged_.insert(identity(item));
+            if (hasIdentity(item))
+                dragged_.insert(identity(item));
         stamp_ = doc_.saveStamp();
         revision_ = doc_.revision();
         token_ = QUuid::createUuid().toByteArray();
@@ -119,10 +124,11 @@ class HierarchyTree : public QTreeWidget {
             event->ignore();
     }
     void dragMoveEvent(QDragMoveEvent *event) override {
-        if (valid(event->mimeData()))
-            QTreeWidget::dragMoveEvent(event);
-        else
+        auto *target = itemAt(event->position().toPoint());
+        if (!valid(event->mimeData()) || (target && !hasIdentity(target)))
             event->ignore();
+        else
+            QTreeWidget::dragMoveEvent(event);
     }
     void dropEvent(QDropEvent *event) override {
         if (!valid(event->mimeData())) {
@@ -130,6 +136,11 @@ class HierarchyTree : public QTreeWidget {
             return;
         }
         auto *target = itemAt(event->position().toPoint());
+        if (target && !hasIdentity(target)) {
+            event->ignore();
+            token_.clear();
+            return;
+        }
         const auto ids = dragged_;
         const auto parent = identity(target);
         // A row is a destination parent; empty space means the model/tag root.
@@ -171,7 +182,8 @@ QAction *control(QWidget *page, QGridLayout *buttons, int position, const QStrin
 std::map<Id, QTreeWidgetItem *> items(QTreeWidget *tree) {
     std::map<Id, QTreeWidgetItem *> result;
     for (QTreeWidgetItemIterator it(tree); *it; ++it)
-        result[identity(*it)] = *it;
+        if (hasIdentity(*it))
+            result[identity(*it)] = *it;
     return result;
 }
 // Keep the editor open after a rejected transaction, with its inputs intact.
@@ -356,12 +368,15 @@ OrganizationPanel::OrganizationPanel(Document &doc, Viewport &view, QWidget *par
                                     : outliner_);
     });
     connect(search_, &QLineEdit::textChanged, this, [this] { filter(); });
+    connect(&view_, &Viewport::wallRoomPreviewVisibilityChanged, this,
+            [this] { refreshWallRooms(); });
     connect(outliner_, &QTreeWidget::itemSelectionChanged, this, [this] {
         if (syncing_)
             return;
         SelectionSet entities;
         for (auto *item : outliner_->selectedItems())
-            entities.insert({identity(item), SelectionKind::Body, 0});
+            if (const auto id = identity(item))
+                entities.insert({id, SelectionKind::Body, 0});
         // Selection signals fire before Qt finishes updating its current index.
         // Do not rebuild the emitting tree while Qt still owns its row pointers.
         syncing_ = true;
@@ -404,9 +419,11 @@ bool OrganizationPanel::attempt(const std::function<void()> &operation) {
 std::set<Id> OrganizationPanel::selectedBodies() const {
     std::set<Id> result;
     for (auto *item : outliner_->selectedItems())
-        result.insert(identity(item));
-    if (result.empty() && outliner_->currentItem())
-        result.insert(identity(outliner_->currentItem()));
+        if (const auto id = identity(item))
+            result.insert(id);
+    if (result.empty())
+        if (const auto id = identity(outliner_->currentItem()))
+            result.insert(id);
     if (result.empty())
         throw std::runtime_error("Choose an entity in the Outliner");
     return result;
@@ -569,7 +586,7 @@ void OrganizationPanel::filter() {
     const auto rows = items(outliner_);
     std::set<Id> visible;
     for (const auto &[id, item] : rows)
-        if (query.isEmpty() || item->text(0).contains(query, Qt::CaseInsensitive)) {
+        if (matchEntityName(item->text(0), query) != EntityNameMatch::None) {
             visible.insert(id);
             for (auto *parent = item->parent(); parent; parent = parent->parent())
                 visible.insert(identity(parent));
@@ -579,6 +596,64 @@ void OrganizationPanel::filter() {
         if (!query.isEmpty() && visible.contains(id))
             item->setExpanded(true);
     }
+    if (wallRooms_) {
+        auto filterRooms = [&](auto &self, QTreeWidgetItem *row, bool parentMatches) -> bool {
+            const bool matches = parentMatches || row->text(0).contains(query, Qt::CaseInsensitive) ||
+                                 row->text(1).contains(query, Qt::CaseInsensitive);
+            bool visible = matches;
+            for (int i = 0; i < row->childCount(); ++i)
+                visible = self(self, row->child(i), matches) || visible;
+            row->setHidden(!visible);
+            if (visible && !query.isEmpty())
+                row->setExpanded(true);
+            return visible;
+        };
+        filterRooms(filterRooms, wallRooms_, query.isEmpty());
+    }
+}
+void OrganizationPanel::refreshWallRooms(bool newDocument) {
+    const auto plan = view_.disclosedWallRooms();
+    if (!newDocument && plan == shownWallRooms_)
+        return;
+    const QSignalBlocker block(outliner_);
+    const bool expanded = newDocument || !wallRooms_ || wallRooms_->isExpanded();
+    delete wallRooms_;
+    wallRooms_ = nullptr;
+    shownWallRooms_ = plan;
+    if (!plan)
+        return;
+
+    auto disclosure = [](QTreeWidgetItem *parent, const QString &name, const QString &state = {}) {
+        auto *item = new QTreeWidgetItem(parent, QStringList{name, state});
+        item->setFlags(Qt::ItemIsEnabled);
+        return item;
+    };
+    wallRooms_ = new QTreeWidgetItem(outliner_, QStringList{"Authored rooms"});
+    wallRooms_->setFlags(Qt::ItemIsEnabled);
+    wallRooms_->setExpanded(expanded);
+    for (const auto &room : plan->rooms) {
+        const auto area = displayMeasure(std::abs(room.signedNetArea), 2, doc_.displayUnits(),
+                                         doc_.displayPrecision());
+        auto *row = disclosure(wallRooms_, QString::fromStdString(room.name), area);
+        row->setToolTip(0, "Expand to inspect the finished boundary walls");
+        std::set<std::pair<Id, WallSide>> sides;
+        for (const auto &span : room.boundary)
+            sides.emplace(span.wall, span.side);
+        for (const auto &[wall, side] : sides)
+            disclosure(row, QString("Wall #%1 · %2 side").arg(wall).arg(
+                                side == WallSide::Left ? "left" : "right"));
+    }
+    for (const auto &diagnostic : plan->diagnostics) {
+        auto *row = disclosure(wallRooms_, wallRoomDiagnosticTitle(diagnostic.kind));
+        const auto detail = QString::fromStdString(diagnostic.detail);
+        disclosure(row, detail)->setToolTip(0, detail);
+        for (const auto wall : diagnostic.walls)
+            disclosure(row, QString("Wall #%1").arg(wall));
+        for (const auto node : diagnostic.nodes)
+            disclosure(row, QString("Wall graph node #%1").arg(node));
+        row->setToolTip(0, detail);
+    }
+    filter();
 }
 void OrganizationPanel::showOutliner() { tabs_->setCurrentIndex(0); }
 void OrganizationPanel::showTags() { tabs_->setCurrentIndex(1); }
@@ -668,7 +743,13 @@ void OrganizationPanel::refresh() {
             if (item->isExpanded())
                 expanded.insert(id);
         const auto current = newDocument ? Id{} : identity(tree->currentItem());
-        tree->clear();
+        if (!tag && wallRooms_) {
+            for (int i = tree->topLevelItemCount() - 1; i >= 0; --i)
+                if (auto *item = tree->topLevelItem(i); item != wallRooms_)
+                    delete item;
+        } else {
+            tree->clear();
+        }
         std::map<Id, QTreeWidgetItem *> rows;
         std::map<Id, Id> parents;
         std::set<Id> selected;
@@ -712,12 +793,14 @@ void OrganizationPanel::refresh() {
                         "\nEnter/double-click to edit this context. H: hidden, L: locked.");
             }
         }
+        QList<QTreeWidgetItem *> roots;
         for (const auto &[id, item] : rows) {
             if (parents[id])
                 rows.at(parents[id])->addChild(item);
             else
-                tree->addTopLevelItem(item);
+                roots.push_back(item);
         }
+        tree->insertTopLevelItems(0, roots);
         for (const auto &[id, item] : rows) {
             item->setExpanded(expanded.contains(id) || !known.contains(id));
             if (!tag && selected.contains(id))
@@ -744,6 +827,7 @@ void OrganizationPanel::refresh() {
         shownEntities_ = std::move(nextEntities);
         filter();
     }
+    refreshWallRooms(newDocument);
     if (rebuildTags) {
         rebuild(tags_, true);
         shownTags_ = std::move(nextTags);

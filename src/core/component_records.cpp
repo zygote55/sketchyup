@@ -84,6 +84,9 @@ void appendSceneMetadataChanges(Edit &edit, const Document &before, const Docume
         edit.solar = std::pair{before.solar(), after.solar()};
     if (before.site() != after.site())
         edit.site = std::pair{before.site(), after.site()};
+    if (before.wallGraph() != after.wallGraph())
+        edit.wallGraph = std::pair{before.wallGraph(), after.wallGraph()};
+    edit.nextWallNodeFloor = after.nextWallNodeId();
     if (before.style() != after.style())
         edit.style = std::pair{before.style(), after.style()};
 }

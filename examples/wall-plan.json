@@ -1,0 +1,7 @@
+[
+ {"command":"wall.create","start":{"x":0,"y":0},"end":{"x":10,"y":0},"thickness":0.2},
+ {"command":"wall.create","start":"2","end":{"x":10,"y":6},"thickness":0.2},
+ {"command":"wall.create","start":"3","end":{"x":0,"y":6},"thickness":0.2},
+ {"command":"wall.create","start":"4","end":"1","thickness":0.2},
+ {"command":"wall.create","start":{"carrier":"1","station":4},"end":{"carrier":"3","station":6},"thickness":0.2}
+]

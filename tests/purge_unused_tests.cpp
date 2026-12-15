@@ -224,7 +224,33 @@ void purgeMixedDocument() {
     const auto beforeBytes = encodeContainer(doc);
     const auto beforeContent = content(doc);
     const auto revision = doc.revision();
+    const auto historyBefore = describeHistory(doc);
+    const auto inspection = inspectDocument(
+        doc, {{"apiVersion", 1},
+              {"documentId", QString::fromStdString(doc.identity())},
+              {"expectedRevision", id(revision)},
+              {"query", "document.unused_records"}},
+        nullptr, InspectionSurface::External)["data"].toObject();
+    check(encodeDocument(doc) == before && encodeContainer(doc) == beforeBytes &&
+              describeHistory(doc) == historyBefore,
+          "Preflight changes neither document bytes nor history");
     const auto preview = run(doc, purge({{"dryRun", true}}));
+    const auto previewReport = preview["purgeOperations"].toArray().at(0).toObject();
+    for (const auto &[kind, category] : {std::pair{"definition", "definitions"},
+                                         std::pair{"material", "materials"},
+                                         std::pair{"asset", "assets"}}) {
+        QJsonArray candidates;
+        for (const auto &value : inspection["items"].toArray()) {
+            auto record = value.toObject();
+            if (record.take("kind") == kind)
+                candidates.append(record);
+        }
+        check(candidates == previewReport[category].toObject()["removed"].toArray() &&
+                  inspection["counts"].toObject()[category] == candidates.size(),
+              "Preflight reports the same dependency candidates as the script");
+    }
+    check(inspection["uniqueVerticesFreed"] == qint64(outerVertices),
+          "Preflight counts the vertices freed by the entire removal plan");
     check(encodeDocument(doc) == before && encodeContainer(doc) == beforeBytes &&
               doc.revision() == revision,
           "A dry run leaves the document byte-identical");
@@ -396,6 +422,10 @@ void sessionRoundTrip() {
                                                      {"requestId", sealed["requestId"]},
                                                      {"payloadHash", sealed["payloadHash"]}});
     check(receipt["status"] == "committed", "The session commits both commands");
+    auto undo = session.document();
+    check(undo.history().position == 1, "The transaction adds one history entry");
+    undo.undo();
+    check(content(undo) == content(s.doc), "One transaction undo restores the full input");
     const auto next = QString::number(info["revision"].toString().toULongLong() + 1);
     const auto saved = session.execute(QJsonObject{{"apiVersion", 1},
                                                    {"operation", "document.save"},

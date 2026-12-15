@@ -77,6 +77,7 @@ Inspection never edits geometry, history, dirty state, files or editor state.
 | `topology.curve_edges` | Ordered oriented edge bindings for a curve |
 | `topology.incidence` | Incident edges for a vertex, or face-loop incidences for an edge |
 | `geometry.diagnose` | Bounded findings for one body record, local volume and explicit analysis completeness |
+| `geometry.clearance` | Paged pair distances, contact, interference, containment and indeterminate findings in world space |
 | `measure.entity` | Bounds, unique edge length, surface area and valid solid volume |
 | `measure.distance` | Distance between two explicitly framed points |
 | `measure.angle` | Oriented angle around the specified normal, in radians |
@@ -126,3 +127,67 @@ bypasses context, locks, shared-component scope, preview or explicit Apply.
 The same query is available through CLI inspection, retained snapshots, native
 assistant inspection and MCP discovery/dispatch. No edit, selection or view change
 is performed by diagnosis.
+
+
+## Solid-pair clearance
+
+Use `geometry.clearance` with the standard inspection envelope and a `bodies`
+array of 2 to 32 distinct live body IDs. For example, save this request in a JSON
+file and pass it with `sketchyup-cli --input MODEL --inspect-file REQUEST`.
+
+```json
+{
+  "apiVersion": 1,
+  "documentId": "DOCUMENT_ID",
+  "expectedRevision": "7",
+  "query": "geometry.clearance",
+  "bodies": ["14", "26", "41"],
+  "pairBudget": 128,
+  "limit": 50
+}
+```
+
+The query is also available in headless sessions, retained inspection snapshots,
+headless draft inspection, and headless MCP. Explicit body IDs work across
+contexts and include any named hidden or locked body. For components or groups,
+supply the IDs of their materialized geometry members. Each operand is a closed
+native solid with one material component and optional inward cavity boundaries.
+The kernel applies the complete placement transform, including reflection, and
+works with the authoritative tessellation coordinates. Group and component
+containers, terrain, reference images, open or self-intersecting shells, and
+solids beyond the supported geometry size produce indeterminate findings.
+
+Bounds prune possible volume intersections and triangle distance work. The
+narrow phase uses boundary features for closest distance and the Manifold
+polyhedral engine for volume and material inclusion. Each finding carries
+`first` and `second` typed body references in ascending numeric ID order. Pages
+use lexicographic order by those IDs. Results use metres and cubic metres.
+
+| Classification | Meaning |
+| --- | --- |
+| `separated` | Positive minimum distance greater than the 1e-7 m contact tolerance |
+| `contact` | Zero overlap volume and a distance at or below the contact tolerance. Small gaps retain their measured positive distance. |
+| `interference` | Positive resolved intersection volume with material outside the other solid on both sides. Distance is zero. |
+| `containment` | Positive resolved intersection volume and at least one operand wholly inside the other, including boundary contact. Distance is zero. The `firstContainsSecond` and `secondContainsFirst` flags can both be true. |
+| `indeterminate` | Distance and intersection volume are null. `reason` identifies an unsupported operand, exhausted work, or ambiguous volume. `firstIssue` and `secondIssue` identify unsupported operands where applicable. |
+
+Each operand is limited to 256 source vertices, 256 source faces, 1,024 face-loop
+corners and 256 tessellated triangles. The kernel centers each solid on its
+world bounds for shell validation and centers Boolean operations on the shared
+bounds. Positive volumes at or below the 1e-21 m³ floor, unresolved volumes at
+the polyhedral engine's scale-dependent tolerance, and engine tolerances above
+one quarter of the contact tolerance can yield `ambiguous_volume`. An edge
+crossing the interior of an opposing triangle also yields `ambiguous_volume`
+when the engine reports zero intersection volume. The engine guards the
+resulting mesh size. Volumetric interference takes precedence over proximity
+within the contact tolerance.
+
+The optional `pairBudget` limits attempted pairs across the entire result
+and defaults to 128. Each pair beyond that limit has reason `pair_budget`.
+The triangle work limit is 1,000,000 units across those pairs. The cost is the
+product of their triangle counts, multiplied by four for a possible volume
+intersection to cover the volume and inclusion operations. A pair whose cost
+exceeds the remaining work receives `triangle_budget`. A later, cheaper pair can
+still fit. `pairsExamined` counts attempted pairs, including unsupported operands
+and attempts refused by the triangle budget. Use the returned `nextCursor`
+with the same request and budget to read the next page.

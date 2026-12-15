@@ -1,5 +1,9 @@
 # SketchyUp native Linux build plan
 
+**Next work (proposed 2026-12-12, revised 2026-12-13):** [Agent workflows and architectural editing](#post-190-plan)
+and [PRs R120–R160](PR_ROADMAP.md#post-190-roadmap). The release baseline is
+[1.9.0](verification/G-1.9.0.md). These proposals do not change current support.
+
 Status: M0–M9 gates are accepted; M9 is accepted at the 1.0.0 release candidate ([record](verification/M9.md)), and 1.0.0 is released. The first M10 release, F01 as 1.1.0, is released ([record](verification/F01-1.1.0.md)); the 1.1.1 patch release, which fixes D-036, is released ([record](verification/F01a-1.1.1-patch.md)); the second M10 release, F02 as 1.2.0, is released ([record](verification/F02-1.2.0.md)); the third M10 release, F03 as 1.3.0, is released ([record](verification/F03-1.3.0.md)), and so is the 1.4.0 group as SketchyUp 1.4.0 ([record](verification/G-1.4.0.md)), and so is 1.5.0 as SketchyUp 1.5.0 ([record](verification/G-1.5.0.md)), and so is 1.6.0 as SketchyUp 1.6.0 ([record](verification/G-1.6.0.md)), and so is 1.6.1 as SketchyUp 1.6.1 ([record](verification/G-1.6.1.md)), and so is 1.7.0 as SketchyUp 1.7.0 ([record](verification/G-1.7.0.md)), and so is 1.8.0 as SketchyUp 1.8.0 ([record](verification/G-1.8.0.md)), and so is 1.9.0 as SketchyUp 1.9.0 ([record](verification/G-1.9.0.md)). Delivered entries, evidence and remaining gates are recorded in [the roadmap](PR_ROADMAP.md). Updated: 2026-11-10.
 
 This document defines intended behavior and acceptance gates. It does not claim
@@ -270,7 +274,7 @@ Blender versions, including transparency, normals and mirrored transforms.
 
 ## 5. Milestones and dependencies
 
-Milestones are gates, not dates. All are planned; none is completed by this PR.
+Milestones are gates, not dates. See the release records above for completed work.
 Every gate needs named acceptance fixtures, implementation PRs, test results,
 known gaps and a reproducible demo. Scope IDs below refer to [SCOPE.md](SCOPE.md).
 
@@ -310,6 +314,210 @@ Starting from an empty document:
 
 Define whether dimensions refer to clear opening or frame outer dimensions in
 the fixture. The agent must resolve this explicitly rather than silently choosing.
+
+<a id="post-190-plan"></a>
+
+### After 1.9.0: agent workflows and architectural editing
+
+**Goal:** An external agent can start with a document and a request in ordinary
+language, find the right object without being told its ID, propose a measured
+edit and hand the result back to the user. The user can inspect, reject, undo
+or keep editing the result without an AI connection. Keep the existing command
+engine, transaction coordinator and native format as the sources of truth.
+
+The groups below use [M10 acceptance](M10_ACCEPTANCE.md), not a new definition
+of 1.0 completeness. All version numbers (1.9.1 through 1.15) are **proposed**
+release boundaries, not dates or shipping commitments; the building-related
+groups (proposed 1.14 and 1.15) are further conditioned on format and geometry
+design evidence ([R160](PR_ROADMAP.md#r160)). The [scope rows](SCOPE.md#post-190-scope)
+and [review units](PR_ROADMAP.md#post-190-roadmap) define what must pass.
+Preserve prior M10 acceptance and owner approval rules; do not promote a proposal
+to the support matrix on merge.
+
+| Proposed release group | Scope and PRs | User outcome | Exit demonstration |
+| --- | --- | --- | --- |
+| Proposed 1.9.1 (patch) | A09 · [R120–R123](PR_ROADMAP.md#r120) | Diagnose a bad edit and verify early client handshakes on the existing API | Reproduce the offline audit, pin discovery bytes and assistant schema hashes, correct five distinct bad requests while preserving v1 error codes, find both named windows in a new room and publish a real client/version handshake matrix (Claude Code, Codex, Cursor) with known limits. No schema or format change. |
+| Proposed 1.10 | A10–A11 · [R124–R133](PR_ROADMAP.md#r124), [R152–R157](PR_ROADMAP.md#r152) (uses early [R134](PR_ROADMAP.md#r134) harness) | Run a compact external file agent from a clean installation | Inspect terrain and unused items without editing; pass authorization, compact contract and client-handshake gates; find, resize, verify, commit and reopen one window through the compact profile; pass the matched end-to-end benchmark gate and standalone Python client quickstart. Embedded assistant schemas stay byte-pinned through this release. |
+| Proposed 1.11 | F08 · [R144–R145](PR_ROADMAP.md#r144) | Align, space and check clearances on existing objects | Independently shippable human layout release: align and space three unequal cabinets in a rotated frame, classify separated, touching, intersecting and indeterminate pairs, refuse locked edits and undo cleanly. Requires no agent, assistant or architecture work. |
+| Proposed 1.12 | A12 · [R134–R136](PR_ROADMAP.md#r134) | Expand the embedded assistant with task-specific tool groups | Start [R134](PR_ROADMAP.md#r134)'s deterministic evaluation harness immediately after R120 (independent of release) and use it before compact edit acceptance; then deliberately version the assistant tool surface in R135–R136 to answer quantity questions and preview one placement override without expanding authority. |
+| Proposed 1.13 | A13–A14 · [R137–R143](PR_ROADMAP.md#r137), [R158–R159](PR_ROADMAP.md#r158) | Review external proposals visually on an open desktop document and export authorized files | Decide headless rendering/font fallbacks ([R158](PR_ROADMAP.md#r158)) and nonblocking proposal lifecycles ([R159](PR_ROADMAP.md#r159)); review measured differences and optional images, reject one proposal, accept another and undo once; export authorized GLB/PDF artifacts from a verified revision without blocking JSON-only headless sessions. |
+| Proposed 1.14 (conditional on [R160](PR_ROADMAP.md#r160)) | F09 · [R160](PR_ROADMAP.md#r160), [R146–R148](PR_ROADMAP.md#r146) | Edit connected straight walls, hosted openings and derived rooms | [Local geometry and format evidence](verification/F09-wall-plan.md) covers the bounded plan. Move a shared wall once, regenerate hosted openings and both room footprints, preserve unaffected identities and reload cleanly. |
+| Proposed 1.15 (conditional on [R160](PR_ROADMAP.md#r160) / F09) | F10 · [R149–R151](PR_ROADMAP.md#r149) | Propagate bounded dimensional links and refresh documentation | Apply a supported dimensional relationship, reject cycles/conflicts atomically, refresh linked annotations, sheets and quantities and prove the two-room workflow across manual, file and approved desktop paths. |
+
+**Release sequencing, parallelism and patch freeze policy.** [ADR 0162](decisions/0162-release-versioning.md)
+reserves new schemas, commands and format features for minor releases. The two
+broken read-only preflights need supported routes outside edit staging: document
+the workaround in proposed 1.9.1 and land those routes first in proposed 1.10.
+**Owner decision, 2026-12-13.** Keep 1.9.1 as a separate diagnostics patch
+with unchanged schemas and native format. Develop 1.10 APIs in an isolated
+checkout. Carry patch fixes forward and keep minor API and schema changes
+off `main` until the 1.9.1 patch branch is cut and frozen.
+
+Allow parallel work across independent tracks once prerequisites are satisfied:
+- Start [R134](PR_ROADMAP.md#r134)'s deterministic evaluation harness immediately
+  after [R120](PR_ROADMAP.md#r120), independently of proposed 1.12, so compact
+  edit acceptance ([R130](PR_ROADMAP.md#r130)) and the early matched benchmark
+  ([R156](PR_ROADMAP.md#r156)) use it before 1.10 closes.
+- Develop and ship proposed 1.11 (F08 human layout, [R144–R145](PR_ROADMAP.md#r144))
+  independently of external agents, assistant changes or wall-graph work.
+- Use the [R160 evidence](verification/F09-wall-plan.md) for connected-plan work.
+  Keep manual modeling tests independent of AI providers.
+- Keep tracks decoupled: **no release gate may wait on a different track's new
+  live provider integration.** External skill packaging ([R133](PR_ROADMAP.md#r133))
+  does not gate embedded assistant rollout ([R136](PR_ROADMAP.md#r136)), and
+  embedded assistant rollout ([R136](PR_ROADMAP.md#r136)) does not gate visual
+  feedback and desktop collaboration ([R143](PR_ROADMAP.md#r143)).
+- Keep embedded assistant schemas byte-pinned to the R120 baseline hashes before
+  [R135](PR_ROADMAP.md#r135): route [R124](PR_ROADMAP.md#r124)'s `terrain` kind
+  enum and [R127](PR_ROADMAP.md#r127)'s enriched descriptions/output schemas
+  through separate transport projections so `assistant_tool_surface` stays
+  unchanged until R135 deliberately versions it.
+
+#### Reference workflow and authority
+
+Use the [M5 room](../examples/room-recipe-v1.json) and a rotated, nested copy
+with different IDs. Ask: “Widen the left window on this room's front wall to
+1.4 m outer width. Keep the other one unchanged.” Define left in the supplied
+front view; if no unique room or frame is known, ask before editing.
+
+1. Discover only the authorized tools. Resolve the target from the room, role
+   and position, not a label or guessed ID. Return candidates on a tie. Bind the
+   chosen reference to the session, document, revision and hierarchy.
+2. Start an explicit draft and stage an instance-only change. Measure the host
+   opening, 1.4 m outer frame, 1.24 m clear width, 80 mm members, 1 m height,
+   0.1 m depth and 0.9 m sill in the room frame. Preserve the center, other
+   window, materials and unrelated records. Check geometry independently of
+   model prose and screenshots.
+3. Return the measured differences, warnings and undo scope. Seal the draft to
+   obtain a durable `requestId` and immutable `payloadHash` before publishing
+   under the launcher's grant. Distinguish staged, sealed, committed, saved and
+   exported. Interrupt a commit reply and reconcile the original `requestId` and
+   `payloadHash` against explicit document scope and durable outcome storage;
+   never issue a fresh edit to discover what happened.
+4. Verify one undo and redo, save to the designated copy, reopen and remeasure.
+   Repeat with duplicate labels, a locked host, ambiguous orientation, an
+   intervening edit and a refused save. Never silently retarget or rebase.
+
+| Proposed access | Binding | Enforced by the host at dispatch, including nested calls |
+| --- | --- | --- |
+| Inspect | Explicit file or native session | Bounded reads only. No model, schedule or output writes. Images need a separate grant. |
+| Propose | Explicit native session | Inspect plus private drafts and nonblocking human review. Only the human in that window can apply; no client commit, save, schedule write or export. |
+| Automate | Explicit file session | Authorized commands, sealed commit and durable reconciliation. Save and export require separate, pre-bound destinations. |
+
+These are opt-in profiles governed by the pre-R128 authorization ADR ([R154](PR_ROADMAP.md#r154)).
+Grants are set solely by launcher flags (file sessions) or explicit native user
+consent (desktop sessions); tool discovery and client capabilities cannot
+increase permissions. Keep the existing stdio and read-only native socket
+contracts and reconcile any catalog pagination behavior explicitly with
+[ADR 0028](decisions/0028-local-mcp.md). Closing or replacing the bound session
+invalidates ephemeral handles and unsealed drafts; sealed desktop proposals obey
+the explicit disconnect and expiry policy in [R159](PR_ROADMAP.md#r159). Keep
+completed durable receipts. Enforce user-private socket permissions and treat
+all model data—including text in images—as untrusted. No arbitrary paths,
+shell, provider credentials or implicit network access.
+
+#### Proposed compact interface
+
+These are design names, **not callable tools in 1.9.0**. Finalize the exact
+wire contract in [R155](PR_ROADMAP.md#r155) before implementing [R128](PR_ROADMAP.md#r128).
+Exercise the smallest useful loop first. Each wrapper delegates to the same
+validated operation as the full API ([ADR 0025](decisions/0025-transaction-dispatch.md));
+the server supplies fixed fields, never a guessed revision.
+
+| Task | Proposed entry points | Return only what the next step needs by default |
+| --- | --- | --- |
+| Discover | `model.summary`, `tools.search`, `tools.describe` | Binding, units, revision, grants, then one requested schema with defaults and a valid example |
+| Target | `model.find`, `model.inspect`, `model.measure` | Paged candidates, frame, ephemeral session/revision-bound target handles and measurements; no automatic choice on a tie |
+| Draft | `model.draft_begin`, `model.create`, `model.modify`, `model.check` | Explicit draft start, typed lazy validation and edit/assert batches, intra-draft step references, `stageVersion` and `operationId` idempotent replay |
+| Review | `model.preview`, `model.discard` | Sealed change summary returning durable `requestId` and immutable `payloadHash` before commit, or confirmed cancellation; optional images from proposed 1.13 |
+| Publish | `model.commit`, `model.status`, `model.reconcile`, `model.save`, `model.export` | Durable outcome distinct from file or artifact receipt; post-restart status and reconciliation using document scope and durable outcome storage; only authorized file tools appear, with export from proposed 1.13 |
+
+For example, a width of 1400 on a window resize should identify
+`/commands/0/width`, the accepted range of 0.3–10 m and whether anything ran.
+An agent can ask whether the user meant 1400 mm; the editor must not silently
+change units. [R121](PR_ROADMAP.md#r121) preserves existing v1 error codes and
+response shape for current clients while adding field paths and bounds; the
+compact profile adds structured machine-readable error paths and tested error
+output schemas.
+
+#### How to measure improvement
+
+Evaluate compact vs full workflows through the early matched end-to-end
+benchmark PR ([R156](PR_ROADMAP.md#r156)) using [R134](PR_ROADMAP.md#r134)'s
+frozen ID-free harness. Keep **external MCP** results strictly separate from
+**embedded assistant** results, and keep **deterministic offline** checks
+strictly separate from **owner-approved live provider** runs.
+
+| Metric | Proposed target (compact vs matched full control) | Gate methodology |
+| --- | --- | --- |
+| Discovery wire bytes | **≥80% reduction** (≤48,408 B vs the 242,040 B R120 baseline) | Hard deterministic gate. Pin the exact R120 headless MCP `tools/list` request, ID, protocol and LF-terminated size; count every page and mandatory startup call on each side separately (never hide a second catalog fetch in the client); also record later schema fetches and cumulative bytes. |
+| Provider-reported tokens | **≥50% reduction** | Proposed target on matched live runs (same client, prompt, model, permissions and fixture). Report per-task median and spread across repetitions; missing usage is `unknown`, never `0`. |
+| Tool call count | **≥30% reduction** | Proposed target on matched deterministic scripted runs and matched live runs, reported separately alongside retry counts. |
+| End-to-end latency | **≥30% reduction** | Proposed target separating deterministic local dispatch/validation latency (hard regression check) from live provider/network wall-clock latency (median and spread across repetitions). |
+
+- **Task quality and historical control:** keep [corpus v6](../tests/provider-release-corpus-v6.json)
+  as the historical control. Its [resize runs](verification/R086n-rc190-remote-evaluation.md#results)
+  used 14–16 calls and 107,441–120,865 reported tokens, even with a supplied ID.
+  These are embedded-assistant runs, not external MCP timings. Compare
+  like-for-like clients, prompts, models, permissions and fixtures. Report
+  successes, retries, calls, elapsed time and provider-reported tokens
+  separately from wire bytes.
+- **Correctness and independent tasks:** in addition to the release corpus,
+  exercise discovery without IDs, clarification, invalid-input correction,
+  inspection, editing, cancellation, stale selection and uncertain publication.
+  All deterministic checks must pass. For any proposed live evaluation, freeze
+  tasks, seeds and scoring before running: three repetitions per task, at least
+  two correct per task, no drop in total passes versus the matched control, and
+  zero wrong-target writes, false completions, unreported partial outcomes or
+  undo/recovery failures. Preserve stricter existing gates. Never substitute a
+  scripted pass for a live run, and never block an unrelated track on another
+  track's live provider integration.
+- **Release evidence:** use a green CI verdict per PR, full tier at each RC,
+  previous-package upgrade and format checks, and a separate release record.
+  Regenerate schemas and examples from the executable. Version and rerun the
+  provider corpus only when prompts or visible assistant tools change (starting
+  at [R135](PR_ROADMAP.md#r135), with [R122](PR_ROADMAP.md#r122) accounting for
+  visible room-label updates in fixtures/corpus); obtain fresh owner approval
+  before live requests. Record unavailable evidence as unmeasured, not as a pass.
+
+#### Decisions and limits
+
+- **Client handshakes ([R120](PR_ROADMAP.md#r120), [R123](PR_ROADMAP.md#r123), [R152](PR_ROADMAP.md#r152), [R153](PR_ROADMAP.md#r153)):**
+  Keep the public full tool catalog available and explicitly bounded. Measure a
+  real client/version handshake matrix early targeting **Claude Code, Codex and
+  Cursor** without assuming support. Decide compatibility before [R128](PR_ROADMAP.md#r128)
+  ([R152](PR_ROADMAP.md#r152)); only if needed, implement a versioned adapter
+  with full parity tests ([R153](PR_ROADMAP.md#r153)) and make no unsupported
+  client promises.
+- **Authorization, compact contract and SDK policy ([R154](PR_ROADMAP.md#r154), [R155](PR_ROADMAP.md#r155), [R157](PR_ROADMAP.md#r157)):**
+  Record grants, nested dispatch enforcement, pagination vs ADR 0028 and socket
+  boundaries ([R154](PR_ROADMAP.md#r154)) and the compact draft/seal/reconcile
+  contract ([R155](PR_ROADMAP.md#r155)) before [R128](PR_ROADMAP.md#r128). Freeze
+  Python client versioning, compatibility and distribution policy ([R157](PR_ROADMAP.md#r157))
+  before [R132](PR_ROADMAP.md#r132).
+- **Assistant scope ([R134–R136](PR_ROADMAP.md#r134)):**
+  Keep assistant schemas byte-pinned before [R135](PR_ROADMAP.md#r135). Start
+  assistant expansion with read-only quantities and placement parameters.
+  Consider sheets, terrain editing, presentation and catalog tools separately
+  after measuring each group's cost and permissions.
+- **Headless rendering and desktop proposal lifecycle ([R158](PR_ROADMAP.md#r158), [R159](PR_ROADMAP.md#r159)):**
+  Before preview images or PDF export ([R137](PR_ROADMAP.md#r137), [R142](PR_ROADMAP.md#r142)),
+  decide the `QCoreApplication` vs Qt offscreen `QGuiApplication`/font boundary,
+  encoded image/response limits and disabled fallback while keeping JSON
+  modeling sessions operational ([R158](PR_ROADMAP.md#r158)). Before desktop
+  proposal binding ([R140](PR_ROADMAP.md#r140)), record nonblocking human
+  approval, proposal-only read status/notifications and explicit sealed vs
+  unsealed disconnect/expiry semantics ([R159](PR_ROADMAP.md#r159)).
+- **Architectural editing ([R160](PR_ROADMAP.md#r160), [R144–R151](PR_ROADMAP.md#r144)):**
+  Ship human layout and clearances (F08, proposed 1.11) independently. Condition
+  proposed 1.14 (F09) and 1.15 (F10) on [R160](PR_ROADMAP.md#r160)'s wall-graph
+  and native-format ADR plus join feasibility spike. Start architectural editing
+  with one level, straight walls, rectangular openings and explicitly supported
+  relationships. Reject unsolved or over-constrained edits atomically. Defer
+  general constraint solving, curved walls, additional roof and stair families,
+  bevels, woodworking cut lists, pricing and design alternatives until a
+  workflow and fixtures justify each. Existing Investigate decisions on
+  ecosystem compatibility and collaboration are unchanged.
 
 ### Planning, staffing and sequencing
 

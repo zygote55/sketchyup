@@ -651,3 +651,11 @@ govern. The decision and its evidence are in [ADR 0005](0005-document-protocol.m
 - **Compatibility (decision 5).** No schema or container version changes. The encoder is unchanged,
   so a model within the 1.6.1 bounds is written with the bytes 1.6.1 writes, and 1.6.1 reads it. A
   1.7.0 file over the 1.6.1 bounds is refused by 1.6.1 with that version's own message.
+
+## Schema 36 — Connected walls
+
+A document with a wall graph requires `wall-graph-v1`, a `json-v36`
+document chunk and the `nextWallNodeId` manifest allocator floor. The
+container stays at version 2. Graph-free models retain their prior schema
+selection. [ADR 0187](0187-wall-graph.md) defines the records, independent
+feature combinations and validation of the stored solids and opening poses.

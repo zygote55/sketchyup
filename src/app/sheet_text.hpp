@@ -45,6 +45,8 @@ inline QString brokenReasonText(const std::string &reason) {
         return "not to scale";
     if (reason == "referenceMissing")
         return "reference missing";
+    if (reason == "referenceAmbiguous")
+        return "reference ambiguous";
     return QString::fromStdString(reason);
 }
 // Short state: "Current", "Changed", "Broken: scene missing", "Could not draw".

@@ -34,9 +34,12 @@ void resolveAnchors(const Document &doc, Id view, const std::vector<AnnotationAn
     for (const auto &anchor : anchors) {
         const auto resolved = resolveAnnotationAnchor(doc, anchor);
         DrawingItemAnchorEvaluation entry{resolved.state, resolved.point, std::nullopt};
-        if (resolved.state != AnchorState::Resolved)
+        if (resolved.state == AnchorState::Missing)
             addReason(result.reasons, "referenceMissing");
-        else if (mapping.projection)
+        else if (resolved.state == AnchorState::Ambiguous)
+            addReason(result.reasons, "referenceAmbiguous");
+        if (mapping.projection &&
+            (resolved.state == AnchorState::Resolved || anchor.state != AnchorState::Resolved))
             entry.paper = point(mapping.projection->worldToSheet(resolved.point));
         result.anchors.push_back(entry);
     }
@@ -47,7 +50,14 @@ void placeDimension(const Document &doc, Id sheet, const DrawingDimensionItem &i
                     DrawingItemEvaluation &result) {
     resolveAnchors(doc, item.view, {item.anchors[0], item.anchors[1]}, result);
     if (result.state == DrawingItemState::Broken) {
-        result.text = "[Missing reference]" + (item.prefix.empty() ? "" : " " + item.prefix);
+        const bool ambiguous = std::ranges::any_of(result.anchors, [](const auto &anchor) {
+            return anchor.state == AnchorState::Ambiguous;
+        });
+        const bool missing = std::ranges::any_of(result.anchors, [](const auto &anchor) {
+            return anchor.state == AnchorState::Missing;
+        });
+        const auto text = ambiguous && !missing ? "[Ambiguous reference]" : "[Missing reference]";
+        result.text = text + (item.prefix.empty() ? "" : " " + item.prefix);
         return;
     }
     const auto p0 = *result.anchors[0].paper, p1 = *result.anchors[1].paper;
@@ -81,8 +91,15 @@ struct Evaluator {
         }
         // The text stays put; only the leader tip follows the model or breaks.
         resolveAnchors(doc, item.target.view, {item.target.anchor}, result);
-        if (result.state == DrawingItemState::Current)
+        if (result.state == DrawingItemState::Current) {
             result.tipMm = result.anchors[0].paper;
+        } else if (!doc.bodies().contains(item.target.anchor.body)) {
+            // Deletion captured the last world point, even for a moved parent.
+            const auto mapping = drawingViewMapping(doc, item.target.view);
+            auto &tip = result.anchors[0];
+            if (mapping.projection)
+                tip.paper = point(mapping.projection->worldToSheet(tip.world));
+        }
     }
     void operator()(const DrawingDimensionItem &item) const {
         placeDimension(doc, record.sheet, item, result);
@@ -343,20 +360,25 @@ DrawingReattachProposal drawingReattachCandidates(const Document &doc, Id id) {
         throw std::runtime_error("Drawing item does not exist");
     const auto &record = *found->second;
     const auto view = drawingItemView(record);
-    std::vector<std::pair<AnnotationAnchor, Point>> stored;
+    std::vector<Point> stored;
     if (const auto *dimension = std::get_if<DrawingDimensionItem>(&record.data))
         for (size_t i = 0; i < 2; ++i)
-            stored.emplace_back(dimension->anchors[i], dimension->lastMm[i]);
+            stored.push_back(dimension->lastMm[i]);
     else if (const auto *label = std::get_if<DrawingLabelItem>(&record.data);
              label && label->target.kind == DrawingLabelTargetKind::View)
-        stored.emplace_back(label->target.anchor, label->target.lastMm);
+        stored.push_back(label->target.lastMm);
     else
         throw std::runtime_error("Only dimensions and view-target labels can be reattached");
     DrawingReattachProposal result;
     result.evaluation = evaluateDrawingItem(doc, id);
-    for (size_t i = 0; i < stored.size(); ++i)
-        result.anchors.push_back(
-            {i, stored[i].second, result.evaluation.anchors.at(i).state, {}, {}, {}});
+    for (size_t i = 0; i < stored.size(); ++i) {
+        const auto &lastMm = stored[i];
+        const auto &evaluated = result.evaluation.anchors.at(i);
+        const auto reviewPoint = evaluated.state != AnchorState::Resolved
+                                     ? evaluated.paper.value_or(lastMm)
+                                     : lastMm;
+        result.anchors.push_back({i, reviewPoint, evaluated.state, {}, {}, {}});
+    }
     const bool missing =
         std::any_of(result.anchors.begin(), result.anchors.end(),
                     [](const auto &a) { return a.state != AnchorState::Resolved; });

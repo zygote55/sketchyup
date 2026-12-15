@@ -47,6 +47,14 @@
 namespace sketchy {
 namespace {
 
+QString roomWarning(const QJsonObject &warning) {
+    if (warning["code"] == "unsupported_hole")
+        return "A disconnected wall lies inside a room. Its area is omitted.";
+    if (warning["code"] == "ambiguous_boundary")
+        return "A room boundary is ambiguous. Room quantities are incomplete.";
+    return "The wall plan is invalid. Room quantities are unavailable.";
+}
+
 // The measure as the locale groups its digits (§19.5). The engine's text has the precision's
 // decimals, and that count is kept.
 QString groupedDigits(const QString &value) {
@@ -162,6 +170,19 @@ QString joinWords(const QStringList &parts) {
     return parts.mid(0, parts.size() - 1).join(", ") + " and " + parts.last();
 }
 
+QString metricWords(const QJsonValue &metrics, const QString &all) {
+    if (!metrics.isArray())
+        return all;
+    QStringList names;
+    for (const auto &metric : metrics.toArray()) {
+        auto name = metric.toString();
+        if (name == "architecture")
+            name = "architectural quantities";
+        names.append(name);
+    }
+    return names.join(", ");
+}
+
 // A schedule's summary: "Definition · Included · all metrics · precision 2" (§19.6).
 QString settingWords(const QJsonObject &request) {
     const auto group = request["groupBy"].toString("none");
@@ -177,8 +198,9 @@ QString settingWords(const QJsonObject &request) {
         precisionText = precision.toString();
     else if (precision.isDouble())
         precisionText = QString::number(precision.toInt());
-    return QString("%1 · %2 · all metrics · precision %3")
-        .arg(groupName, visible ? "Visible only" : "Included", precisionText);
+    return QString("%1 · %2 · %3 · precision %4")
+        .arg(groupName, visible ? "Visible only" : "Included",
+             metricWords(request["metrics"], "all metrics"), precisionText);
 }
 
 // The words a stored schedule shows in the Save dialog (§19.2): grouping, hidden content, metrics,
@@ -195,7 +217,8 @@ QStringList storedWords(const QJsonObject &request, int documentPrecision) {
     return QStringList{
         "Grouping: " + group,
         QString("Hidden content: %1").arg(visible ? "Visible only" : "Include hidden"),
-        "Metrics: all four tables", "Precision: " + precisionText + " (pinned at save)"};
+        "Metrics: " + metricWords(request["metrics"], "all four tables"),
+        "Precision: " + precisionText + " (pinned at save)"};
 }
 
 QString idList(const std::set<Id> &ids) {
@@ -225,7 +248,7 @@ void announce(QWidget *widget) {
 } // namespace
 
 QuantitiesPanel::QuantitiesPanel(Document &document, Viewport &viewport, QWidget *parent)
-    : QWidget(parent), doc_(document), view_(viewport) {
+    : QWidget(parent), doc_(document), binding_(document.saveStamp()), view_(viewport) {
     setObjectName("quantitiesPanel");
     setAccessibleName("Quantities");
     auto *outer = new QVBoxLayout(this);
@@ -337,6 +360,15 @@ QuantitiesPanel::QuantitiesPanel(Document &document, Viewport &viewport, QWidget
     selectionHint_->setWordWrap(true);
     layout->addWidget(selectionHint_);
 
+    includeArchitecture_ = new QCheckBox("Include architectural quantities");
+    includeArchitecture_->setObjectName("quantitiesIncludeArchitecture");
+    includeArchitecture_->setToolTip("Room, wall and opening quantities for the authored wall plan.");
+    layout->addWidget(includeArchitecture_);
+    connect(includeArchitecture_, &QCheckBox::toggled, this, [this] {
+        requestRun(true);
+        syncControls(); // A previous run may still be cancelling.
+    });
+
     error_ = new QLabel;
     error_->setObjectName("quantitiesError");
     error_->setWordWrap(true);
@@ -383,6 +415,14 @@ QuantitiesPanel::QuantitiesPanel(Document &document, Viewport &viewport, QWidget
 
     buildTotals();
     layout->addWidget(totals_);
+
+    architecture_ = new QTreeWidget;
+    architecture_->setObjectName("quantitiesArchitecture");
+    architecture_->setHeaderLabels({"Architecture", "Quantities"});
+    architecture_->setAccessibleName("Architectural quantities");
+    architecture_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    architecture_->hide();
+    layout->addWidget(architecture_);
 
     // The export row (§19.8).
     auto *exports = new QHBoxLayout;
@@ -566,8 +606,40 @@ void QuantitiesPanel::buildSchedules() {
             [this] { saveSchedule(liveRequest(false), {}); });
 }
 
+void QuantitiesPanel::checkBinding() {
+    // Reopening a file can reproduce both its identity and revision. A report,
+    // its selection filters and the displayed schedule belong to one open model.
+    if (doc_.owns(binding_))
+        return;
+    binding_ = doc_.saveStamp();
+    if (job_ && !jobExport_) {
+        queued_ = true;
+        jobSignature_.clear();
+        job_->requestCancel();
+    }
+    shown_ = {};
+    listed_ = false;
+    scheduleName_.clear();
+    scheduleRequest_ = {};
+    refusals_.clear();
+    tags_.clear();
+    materials_.clear();
+    definitions_.clear();
+    cancelledSignature_.clear();
+    headerRevision_->clear();
+    revisionLine_->clear();
+    status_->clear();
+    totals_->hide();
+    architecture_->clear();
+    architecture_->hide();
+    notSolids_->hide();
+    terrain_->hide();
+    setError({});
+}
+
 void QuantitiesPanel::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
+    checkBinding();
     // Opening the section computes the totals (§19.1). A pass cancelled by hiding starts again
     // here.
     cancelledSignature_.clear();
@@ -606,6 +678,7 @@ void QuantitiesPanel::focusGroupBy() {
 }
 
 void QuantitiesPanel::refresh() {
+    checkBinding();
     if (!isVisible())
         return;
     // A new revision may have changed the schedules' stale state and the missing filters (§19.7).
@@ -633,8 +706,11 @@ QJsonObject QuantitiesPanel::liveRequest(bool withSelection) const {
                         {"definitions", definitions}};
     if (withSelection && selectionOnly_->isChecked())
         filters["selection"] = true;
+    QJsonValue metrics("all");
+    if (includeArchitecture_->isChecked())
+        metrics = QJsonArray{"counts", "areas", "volumes", "architecture"};
     return QJsonObject{
-        {"metrics", "all"}, {"groupBy", groupBy_->currentData().toString()}, {"filters", filters}};
+        {"metrics", metrics}, {"groupBy", groupBy_->currentData().toString()}, {"filters", filters}};
 }
 
 std::set<Id> QuantitiesPanel::selectedBodies() const {
@@ -816,9 +892,18 @@ void QuantitiesPanel::jobFinished() {
         if (volumes.size() == 1)
             parts << "volume " + measureWords(volumes.first().toObject()["volume"].toString(),
                                               units["volume"].toString());
-        status_->setText(
-            parts.join(", ") +
-            QString(". %1 not %2.").arg(invalid).arg(invalid == 1 ? "solid" : "solids"));
+        if (data.contains("architecture")) {
+            const auto architecture = data["architecture"].toObject();
+            parts << countText(architecture["rooms"].toArray().size(), "room", "rooms");
+            const auto warnings = architecture["warnings"].toArray().size();
+            if (warnings)
+                parts << countText(warnings, "warning", "warnings");
+        }
+        const auto solidStatus =
+            data.contains("invalid")
+                ? QString(" %1 not %2.").arg(invalid).arg(invalid == 1 ? "solid" : "solids")
+                : QString();
+        status_->setText(parts.join(", ") + "." + solidStatus);
         announce(status_);
     } else {
         status_->clear();
@@ -849,6 +934,8 @@ void QuantitiesPanel::finishExport(ReportJob *job) {
         exportReport(path, csv, schedule, data, revision);
     }
     syncControls();
+    // An export may have deferred a filter change or document replacement.
+    requestRun(false);
 }
 
 void QuantitiesPanel::showResult(const Result &result) {
@@ -1059,6 +1146,68 @@ void QuantitiesPanel::showResult(const Result &result) {
         terrainLayout_->addWidget(detail);
     }
     terrain_->setVisible(!terrain.isEmpty());
+    totals_->setVisible(!groups.empty() || !terrain.isEmpty() || !data.contains("architecture"));
+    showArchitecture(data["architecture"].toObject(), units);
+}
+
+void QuantitiesPanel::showArchitecture(const QJsonObject &report, const QJsonObject &units) {
+    architecture_->clear();
+    architecture_->setVisible(!report.isEmpty());
+    if (report.isEmpty())
+        return;
+
+    const auto fill = [&](const char *table, const QString &name, const auto &describe) {
+        const auto rows = report[table].toArray();
+        if (rows.isEmpty())
+            return;
+        auto *group = new QTreeWidgetItem(architecture_, QStringList{name});
+        for (const auto &value : rows) {
+            const auto row = value.toObject();
+            auto *item = new QTreeWidgetItem(group, describe(row));
+            auto id = row["id"].toString();
+            if (row["kind"] == "plan") {
+                QStringList walls;
+                for (const auto &wall : row["wallIds"].toArray())
+                    walls << wall.toString();
+                id = walls.isEmpty() ? row["code"].toString() : "Walls " + walls.join(", ");
+            }
+            item->setToolTip(0, id);
+            item->setData(0, Qt::AccessibleTextRole, item->text(0) + " " + id);
+        }
+        group->setExpanded(true);
+    };
+    const auto length = units["length"].toString();
+    const auto warnings = report["warnings"].toArray();
+    const bool partial = std::ranges::any_of(warnings, [](const auto &warning) {
+        return warning.toObject()["kind"] == "plan";
+    });
+    fill("warnings", partial ? "Quantity warnings" : "Broken references", [](const QJsonObject &row) {
+        if (row["kind"] == "plan")
+            return QStringList{"Room boundaries", roomWarning(row)};
+        return QStringList{row["kind"].toString(), "Pinned ID is missing. Review this schedule."};
+    });
+    fill("rooms", "Rooms", [&](const QJsonObject &row) {
+        return QStringList{row["name"].toString(),
+                           measureText(row["netArea"].toString(), units["area"].toString())};
+    });
+    fill("walls", "Walls", [&](const QJsonObject &row) {
+        return QStringList{
+            row["name"].toString(),
+            QString("%1 · %2 · %3")
+                .arg(measureText(row["axisLength"].toString(), length),
+                     measureText(row["netVolume"].toString(), units["volume"].toString()),
+                     countText(row["openingCount"].toInt(), "opening", "openings"))};
+    });
+    fill("openings", "Openings", [&](const QJsonObject &row) {
+        const auto kind = row["kind"].toString() == "door" ? "Door" : "Window";
+        return QStringList{QString("%1 %2").arg(kind, row["id"].toString()),
+                           QString("%1 × %2 · Wall %3")
+                               .arg(measureText(row["width"].toString(), length),
+                                    measureText(row["height"].toString(), length),
+                                    row["wall"].toString())};
+    });
+    if (!architecture_->topLevelItemCount())
+        new QTreeWidgetItem(architecture_, QStringList{"No matching rooms, walls or openings"});
 }
 
 void QuantitiesPanel::syncControls() {
@@ -1075,7 +1224,8 @@ void QuantitiesPanel::syncControls() {
     // The live controls describe the live view only. A schedule keeps its own request (§19.6).
     for (auto *widget :
          std::initializer_list<QWidget *>{groupBy_, includeHidden_, visibleOnly_, tagsValue_,
-                                          materialsValue_, definitionsValue_, selectionOnly_}) {
+                                          materialsValue_, definitionsValue_, selectionOnly_,
+                                          includeArchitecture_}) {
         if (widget == selectionOnly_)
             continue;
         widget->setEnabled(!scheduled);
@@ -1125,6 +1275,9 @@ void QuantitiesPanel::syncControls() {
     const auto path = modelPath_ ? modelPath_() : QString();
     const bool room = int(rows_.size()) < 32;
     const bool resolved = filtersResolved();
+    const bool waitingForPlan = includeArchitecture_->isChecked() &&
+                                (job_ || !shown_.valid || shown_.revision != doc_.revision() ||
+                                 !shown_.data.contains("architecture"));
     QString reason;
     if (scheduled) {
         reason.clear();
@@ -1136,11 +1289,13 @@ void QuantitiesPanel::syncControls() {
         reason = QString("This model has 32 schedules. Delete one to save another.");
     } else if (!resolved) {
         reason = "Remove the missing filters first.";
+    } else if (waitingForPlan) {
+        reason = "Finish computing architectural quantities before saving a schedule.";
     }
     scheduleNote_->setText(reason);
     scheduleNote_->setVisible(!reason.isEmpty());
     saveSchedule_->setEnabled(!scheduled && !path.isEmpty() && storeFault_.isEmpty() && room &&
-                              resolved);
+                              resolved && !waitingForPlan);
 
     // An export waits for the totals; a run never starts an export (§19.8).
     const bool busy = job_ != nullptr;
@@ -1451,6 +1606,8 @@ void QuantitiesPanel::scheduleActions(const QString &name, const QPoint &at) {
         menu.addSeparator();
         saveCurrent = menu.addAction("Save current filters as…");
         saveCurrent->setObjectName("quantitiesActionSaveCurrent");
+        if (includeArchitecture_->isChecked())
+            saveCurrent->setEnabled(saveSchedule_->isEnabled());
     }
     const auto chosen = menu.exec(mapToGlobal(at));
     if (chosen == csv)
@@ -1477,20 +1634,46 @@ void QuantitiesPanel::saveSchedule(const QJsonObject &request, const QString &re
         for (const auto &row : rows_)
             if (row.name == rename)
                 stored = row.request;
+    const auto revision = doc_.revision();
+    const auto source = doc_.saveStamp();
+    const auto architecture = shown_.data["architecture"].toObject();
+    const bool canPin = rename.isEmpty() && stored["metrics"].toArray().contains("architecture") &&
+                        shown_.valid && shown_.revision == revision &&
+                        shown_.signature.startsWith(QString("%1|live|").arg(revision)) &&
+                        !architecture.isEmpty();
     ScheduleNameDialog dialog(this, !rename.isEmpty(), rename, taken,
-                              storedWords(stored, doc_.displayPrecision()));
+                              storedWords(stored, doc_.displayPrecision()), {}, canPin);
     while (dialog.exec() == QDialog::Accepted) {
+        if (!doc_.owns(source)) {
+            setError("The model changed. Reopen the schedule dialog.");
+            return;
+        }
         const auto name = dialog.name();
         if (!rename.isEmpty() && name == rename) {
             dialog.accept();
             return;
         }
         try {
-            if (rename.isEmpty())
+            if (rename.isEmpty()) {
+                auto savedRequest = request;
+                if (dialog.pinArchitecture()) {
+                    if (doc_.revision() != revision) {
+                        setError("The plan changed. Reopen Save as schedule to pin the current IDs.");
+                        return;
+                    }
+                    QJsonObject bindings;
+                    for (const auto field : {"rooms", "walls", "openings"}) {
+                        QJsonArray ids;
+                        for (const auto &value : architecture[field].toArray())
+                            ids.append(value.toObject()["id"]);
+                        bindings[field] = ids;
+                    }
+                    savedRequest["architecture"] = bindings;
+                }
                 saveReportSchedule(doc_,
                                    storePath_.isEmpty() ? reportScheduleStorePath() : storePath_,
-                                   name, request);
-            else
+                                   name, savedRequest);
+            } else
                 renameReportSchedule(doc_, storePath_, rename, name);
             refusals_.erase(rename);
             reloadSchedules();
@@ -1553,6 +1736,8 @@ void QuantitiesPanel::exportFile(bool csv, const QString &schedule) {
     if (!schedule.isEmpty()) {
         options.schedule = schedule; // a schedule's own request, with its marker (§19.8)
     } else {
+        if (includeArchitecture_->isChecked())
+            options.metrics = "counts,areas,volumes,architecture";
         options.groupBy = groupBy_->currentData().toString();
         options.visible = visibleOnly_->isChecked();
         for (auto id : tags_)
@@ -1597,7 +1782,7 @@ void QuantitiesPanel::exportReport(const QString &path, bool csv, const QString 
         QString("Grouping: %1").arg(groupBy_->currentText()),
         QString("Hidden content: %1")
             .arg(visibleOnly_->isChecked() ? "Visible only" : "Include hidden"),
-        QString("Metrics: all four tables"),
+        "Metrics: " + metricWords(exported["metrics"], "all four tables"),
     };
     // The attention list comes from the totals on screen, when they were computed at this revision.
     std::vector<ExportAttention> attention;
@@ -1618,6 +1803,15 @@ void QuantitiesPanel::exportReport(const QString &path, bool csv, const QString 
         for (const auto &value : shown_.data["terrain"].toArray())
             notices << QString("%1 is terrain, not a solid. Its area is counted; it has no volume.")
                            .arg(value.toObject()["name"].toString());
+    }
+    for (const auto &value : exported["architectureWarnings"].toArray()) {
+        const auto warning = value.toObject();
+        if (warning["kind"] == "plan") {
+            notices << roomWarning(warning);
+            continue;
+        }
+        notices << QString("Missing pinned %1 ID %2. Review the schedule.")
+                       .arg(warning["kind"].toString(), warning["id"].toString());
     }
     ExportReportDialog dialog(this, path, written, attention, notices);
     dialog.exec();

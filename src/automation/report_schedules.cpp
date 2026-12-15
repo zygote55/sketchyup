@@ -421,7 +421,7 @@ namespace {
 // that names none takes the document's precision now, so a later change to the display setting does
 // not change the saved report. The selection is refused here, because a schedule runs without one.
 QJsonObject pinnedRequest(const Document &doc, QJsonObject request) {
-    if (request["filters"].toObject()["selection"].toBool())
+    if (request.value("filters").toObject().value("selection").toBool())
         fail("INVALID_REQUEST", "A saved schedule cannot use the session selection; name its "
                                 "tags, materials or definitions instead");
     if (!request.contains("precision")) {

@@ -79,6 +79,8 @@ class QuantitiesPanel : public QWidget {
     };
 
     Document &doc_;
+    Document::SaveStamp binding_;
+    void checkBinding();
     Viewport &view_;
     std::function<QString()> modelPath_;
 
@@ -89,7 +91,7 @@ class QuantitiesPanel : public QWidget {
     QRadioButton *includeHidden_{}, *visibleOnly_{};
     QLabel *visibleCaption_{};
     QPushButton *tagsValue_{}, *materialsValue_{}, *definitionsValue_{};
-    QCheckBox *selectionOnly_{};
+    QCheckBox *selectionOnly_{}, *includeArchitecture_{};
     QLabel *selectionHint_{};
     QWidget *missing_{};
     QVBoxLayout *missingLayout_{};
@@ -109,7 +111,7 @@ class QuantitiesPanel : public QWidget {
     QLabel *totalsTitle_{}, *precision_{}, *empty_{};
     QLabel *area_{}, *volume_{}, *contexts_{}, *instances_{}, *definitionCount_{}, *unvalidated_{};
     QLabel *definitionsCaption_{}, *unvalidatedCaption_{};
-    QTreeWidget *groups_{};
+    QTreeWidget *groups_{}, *architecture_{};
     QLabel *revisionLine_{};
     QWidget *notSolids_{};
     QVBoxLayout *notSolidsLayout_{};
@@ -163,6 +165,7 @@ class QuantitiesPanel : public QWidget {
     void jobFinished();
     void finishExport(ReportJob *job);
     void showResult(const Result &result);
+    void showArchitecture(const QJsonObject &report, const QJsonObject &units);
     void showComputing(bool visible);
     void setError(const QString &text);
 

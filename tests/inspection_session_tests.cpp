@@ -245,8 +245,8 @@ int main(int argc, char **argv) {
         QFile schemas(QString(SOURCE_DIR) + "/docs/api/inspection-session-v1.json");
         check(schemas.open(QIODevice::ReadOnly) &&
                   QJsonDocument::fromJson(schemas.readAll()).object() ==
-                      inspectionSessionCapabilities(),
-              "Published session schema must match executable discovery");
+                      inspectionSessionCapabilities(InspectionSurface::External),
+              "Published headless session schema must match executable discovery");
         std::cout << "Immutable inspection snapshots, captured selection, expiry and retention "
                      "checks passed\n";
     } catch (const std::exception &error) {

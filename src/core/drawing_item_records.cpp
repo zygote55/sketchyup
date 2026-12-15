@@ -39,13 +39,12 @@ void validateStroke(double strokeMm, DrawingStrokeDash dash) {
     require(dash == DrawingStrokeDash::Solid || dash == DrawingStrokeDash::Dashed,
             "Unknown drawing item dash style");
 }
-// R091 binds paper references to model vertices and edges only. Anchors are
-// stored resolved; their broken state is derived at evaluation, never stored.
+// Paper references bind to model vertices and edges. Projection edits may
+// retain a native ID with a review state that survives undo and reopening.
 void validateViewAnchor(const AnnotationAnchor &anchor) {
     validateAnnotationAnchor(anchor);
     require(anchor.kind == AnchorKind::Vertex || anchor.kind == AnchorKind::Edge,
             "Drawing item anchors must be vertex or edge anchors");
-    require(anchor.state == AnchorState::Resolved, "Drawing item anchors are stored resolved");
 }
 void validateBoundView(const DrawingViewRecords &views, Id view, Id sheet) {
     const auto found = views.find(view);

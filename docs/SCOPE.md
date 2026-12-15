@@ -1,9 +1,14 @@
 # Scope and acceptance matrix
 
-Status: proposed; all rows are **Planned**, not implemented or verified by this PR.
-Updated: 2026-10-03. See the [build plan](BUILD_PLAN.md) for gate definitions and
+The [1.15 candidate](M10_ACCEPTANCE.md#1150-candidate) includes the
+[connected plan](verification/F09-wall-plan.md) and [linked revision](verification/F10-linked-plan.md).
+The separate A12 assistant surface is outside this candidate.
+
+Status: the [1.9.0 support matrix](SUPPORT_MATRIX.md) describes shipped behavior.
+The [post-1.9.0 additions](#post-190-scope) are proposals dated 2026-12-12 (revised 2026-12-13).
+See the [build plan](BUILD_PLAN.md) for gate definitions and
 [AI contract](AI_MODELING.md) for automation semantics. The
-[PR roadmap coverage table](PR_ROADMAP.md#scope-to-pr-coverage) maps all 73 rows
+[PR roadmap coverage table](PR_ROADMAP.md#scope-to-pr-coverage) maps all 82 rows
 to proposed implementation/research PRs; the [UX design](UX_DESIGN.md) maps
 interaction behavior to the same scope IDs.
 
@@ -131,6 +136,28 @@ remaining gaps; none can disappear from scope by calling the Core list full pari
 | C05 | DWG/full CAD interoperability | Investigate | M0 research / M10 delivery | Confirm available libraries, licensing/distribution and round-trip guarantees; keep DXF subset claims distinct |
 | C06 | Online geolocation/maps | Investigate | M10 | Evaluate source access, cost, coordinate systems, attribution and offline caching; manual location remains available. **Offline coordinates only. Delivered in [SketchyUp 1.4.0](https://github.com/zygote55/sketchyup/releases/tag/v1.4.0), released 2026-10-29 after its [M10 gate](M10_ACCEPTANCE.md) (record [G-1.4.0](verification/G-1.4.0.md))** (R107.a, [ADR 0181](decisions/0181-maps-geolocation-feasibility.md)). No online lookup, elevation import or attribution; R107.b, c and e are not in 1.4.0. **Delivered in [SketchyUp 1.5.0](https://github.com/zygote55/sketchyup/releases/tag/v1.5.0), released 2026-10-31 after its [M10 gate](M10_ACCEPTANCE.md) (record [G-1.5.0](verification/G-1.5.0.md)).** The GeoTIFF elevation import from user downloads (R107.b1 to R107.b4), the source credits in exports (R107.c1 and R107.c2) and the documentation (R107.e). R107.b2 (orthophoto placement, optional) and R107.d (geocoding, held) are not in 1.5.0. **Delivered in [SketchyUp 1.6.0](https://github.com/zygote55/sketchyup/releases/tag/v1.6.0), released 2026-10-31 after its [M10 gate](M10_ACCEPTANCE.md) (record [G-1.6.0](verification/G-1.6.0.md)).** The georeferenced orthophoto as a reference image, viewport only (R107.b2.1 and R107.b2.2); the frame credit in the camera view (R107.c3 and R107.c3.1); and the user guide viewer and guide text (R107.e2). R107.d is held and not in 1.6.0. Class unchanged (Investigate, until R107.d) |
 | C07 | Real-time collaboration/cloud sync | Investigate | M10 | Separate multi-user transaction/conflict and service design; cannot be inferred from single-user AI support |
+
+<a id="post-190-scope"></a>
+
+## Proposed work after 1.9.0
+
+All nine rows are **Planned**. They extend the original 73 rows without
+reopening accepted gates. Versions refer to the [proposed M10 groups](BUILD_PLAN.md#post-190-plan)
+(proposed 1.9.1 through 1.15); building-related rows F09 and F10 are conditioned
+on format and geometry design evidence ([R160](PR_ROADMAP.md#r160)).
+Use the fixture names below when recording evidence in the [roadmap](PR_ROADMAP.md#post-190-roadmap).
+
+| ID | Capability | Class | Gate | Fixture and minimum acceptance |
+| --- | --- | --- | --- | --- |
+| A09 | Automation diagnostics | Extended | M10 · proposed 1.9.1 | **Bad edit:** five distinct invalid requests identify the problem without touching the draft while preserving v1 error codes. New room instances have consistent labels (`Window A`/`Window B`). Real client/version handshake matrix (Claude Code, Codex, Cursor), pinned discovery bytes, assistant hashes and known limits are recorded. |
+| A10 | Read-only preflight and tool contracts | Extended | M10 · proposed 1.10 | **Site cleanup:** inspect four survey points, filter the terrain and list an unused swatch. No read creates an edit, advances a draft or changes history. Discovery distinguishes supported transports, error output schemas and bounded full-catalog limits while keeping assistant schemas byte-pinned via separate projections. |
+| A11 | Compact external modeling | Extended | M10 · proposed 1.10 | **Nested room:** an installed client finds the intended instance without IDs and completes the measured window workflow over the explicit draft/seal/reconcile contract. Authorization, client-handshake and Python SDK policies are recorded; discovery meets the 80% byte budget and matched benchmark targets preserve correctness. |
+| F08 | Layout and clearances | Extended | M10 · proposed 1.11 | **Furniture row:** independently shippable human layout release. Align and space existing instances in a named frame. Distinguish separated, touching, intersecting and indeterminate pairs; a locked edit leaves the row unchanged. |
+| A12 | Task-specific assistant tools | Extended | M10 · proposed 1.12 | **Cabinet:** start the ID-free deterministic harness early after R120; then version the assistant tool surface deliberately to answer a quantity question and preview a placement override while preserving the other placement. Measure cost and correctness separately for offline and approved live runs. |
+| A13 | Visual feedback and output | Extended | M10 · proposed 1.13 | **View pair:** decide headless rendering/font fallbacks while keeping JSON sessions operational. Compare labeled before/after views with measured changes, including a section and an unavailable image. An authorized file export reports the exact revision and artifact, never an invented render. |
+| A14 | External desktop proposals | Extended | M10 · proposed 1.13 | **Live selection:** nonblocking human review in an explicitly bound window with explicit sealed vs unsealed disconnect/expiry rules. Reject, apply and undo a proposal; client commit and save are impossible. Disconnect, window replacement and competing edits cannot publish stale work. |
+| F09 | Connected walls, openings and rooms | Extended | M10 · proposed 1.14 (conditional on R160) | **[Two rooms](verification/F09-wall-plan.md)** — local R160 geometry and format evidence is available. Edit a shared straight wall once, regenerate hosted openings and both footprints, preserve identities and recover after save/reload. Unsupported joins fail without partial geometry. |
+| F10 | Linked dimensions and documentation | Extended | M10 · proposed 1.15 (conditional on R160/F09) | **Plan revision:** propagate a supported dimensional relationship, reject a conflict, refresh linked annotations and quantities and verify one undo. No general CAD solver or code-compliance claim. |
 
 ## Explicit exclusions from the current mandate
 

@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <optional>
 #include <unistd.h>
 namespace sketchy {
 namespace {
@@ -30,7 +31,7 @@ QString digest(const QByteArray &bytes) {
     return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
 bool hex(const QString &value, int length) {
-    return value.size() == length && QRegularExpression("^[0-9a-f]+$").match(value).hasMatch();
+    return value.size() == length && QRegularExpression("^[0-9a-f]+\\z").match(value).hasMatch();
 }
 uint64_t integer(const QJsonValue &value) {
     bool ok = false;
@@ -209,12 +210,20 @@ Checkpoint decode(const QByteArray &bytes, const QString &doc, size_t limit) {
 }
 } // namespace
 struct OutcomeStore::State {
+    struct Recovery {
+        enum class Kind { Begin, Commit, Abort };
+        Kind kind;
+        QString id, hash, abortReason;
+        QByteArray replacement;
+    };
     QString doc, dir, path;
     Limits limits;
     Now now;
     Fault fault;
     std::unique_ptr<QLockFile> lock;
     Checkpoint checkpoint;
+    QByteArray checkpointFingerprint;
+    std::optional<Recovery> recovery;
     bool unknown{};
     QDateTime time() const {
         const auto value = now();
@@ -239,10 +248,14 @@ struct OutcomeStore::State {
         require(size_t(bytes.size()) + pending * reserveBytes <= limits.bytes, "OUTCOME_LIMIT",
                 "No capacity reserved for pending outcomes");
     }
-    void write(Checkpoint next) {
+    void write(Checkpoint next, std::optional<Recovery> operation = {}) {
         ready();
         const auto bytes = encode(next, doc, limits.bytes);
         capacity(next, bytes);
+        // The metadata length and validated payload checksum identify this exact checkpoint.
+        auto fingerprint = bytes.mid(8, 36);
+        if (operation)
+            operation->replacement = fingerprint;
         bool replacing = false;
         try {
             phase(Phase::BeforeWrite);
@@ -263,16 +276,18 @@ struct OutcomeStore::State {
             syncDirectory(dir);
             phase(Phase::AfterDirectorySync);
             checkpoint = std::move(next);
+            checkpointFingerprint = std::move(fingerprint);
         } catch (...) {
             if (replacing) {
                 unknown = true;
+                recovery = std::move(operation);
                 fail("OUTCOME_UNKNOWN",
                      "Checkpoint replacement may have committed; reconciliation is required");
             }
             throw;
         }
     }
-    void load() {
+    void load(const Recovery *operation = nullptr) {
         const QFileInfo info(path);
         require(info.isFile() && !info.isSymLink(), "CORRUPT_OUTCOMES",
                 "Outcome checkpoint is missing or linked");
@@ -284,24 +299,35 @@ struct OutcomeStore::State {
                 "IO_FAILURE", "Outcome checkpoint read failed");
         auto next = decode(bytes, doc, limits.bytes);
         capacity(next, bytes);
+        auto fingerprint = bytes.mid(8, 36);
+        if (operation)
+            require(fingerprint == checkpointFingerprint || fingerprint == operation->replacement,
+                    "OUTCOME_UNKNOWN", "Durable checkpoint differs from both retained versions");
         syncFile(file.handle());
         syncDirectory(dir);
         checkpoint = std::move(next);
+        checkpointFingerprint = std::move(fingerprint);
         unknown = false;
     }
-    QJsonObject record(const QString &id, const QString &hash) const {
-        ready();
+    QJsonObject findRecord(const QString &id, const QString &hash) const {
         require(hex(hash, 64), "INVALID_REQUEST", "Payload hash must be SHA-256 hex");
         bool ok = false;
         const auto number = id.toULongLong(&ok);
         require(ok && number > 0 && QString::number(number) == id, "INVALID_REQUEST",
                 "Request identity is not canonical");
         if (!checkpoint.records.contains(id))
-            return {{"requestId", id}, {"status", "unknown"}, {"reconciliationRequired", true}};
+            return unknownRecord(id);
         const auto value = checkpoint.records[id].toObject();
         require(value["payloadHash"] == hash, "REQUEST_CONFLICT",
                 "Request identity is bound to another payload");
         return value;
+    }
+    QJsonObject record(const QString &id, const QString &hash) const {
+        ready();
+        return findRecord(id, hash);
+    }
+    static QJsonObject unknownRecord(const QString &id) {
+        return {{"requestId", id}, {"status", "unknown"}, {"reconciliationRequired", true}};
     }
     QJsonObject publicResult(const QJsonObject &record) const {
         auto result = record;
@@ -357,11 +383,76 @@ QString OutcomeStore::directory() const { return state_->dir; }
 void OutcomeStore::reconcile() {
     state_->unknown = true;
     state_->load();
+    state_->recovery.reset();
 }
 QJsonObject OutcomeStore::lookup(const QString &id, const QString &hash) const {
     return state_->publicResult(state_->record(id, hash));
 }
-QJsonObject OutcomeStore::begin(const Document &base, const QString &hash, int ttl) {
+QJsonObject OutcomeStore::lookupScoped(const QString &id, const QString &hash) const {
+    const auto &s = *state_;
+    const auto record = s.findRecord(id, hash);
+    return s.publicResult(s.unknown ? State::unknownRecord(id) : record);
+}
+QJsonObject OutcomeStore::reconcileScoped(const QString &id, const QString &hash) {
+    return reconcileScoped(id, hash, {}, false, false);
+}
+QJsonObject OutcomeStore::reconcileNative(const QString &id, const QString &hash,
+                                          const QString &abortReason, bool allowAbsent) {
+    return reconcileScoped(id, hash, abortReason, allowAbsent, true);
+}
+QJsonObject OutcomeStore::reconcileScoped(const QString &id, const QString &hash,
+                                          const QString &abortReason, bool allowAbsent,
+                                          bool native) {
+    auto &s = *state_;
+    const auto observed = lookupScoped(id, hash);
+    if (!s.unknown) {
+        if (native && observed["status"] == "pending")
+            return abort(id, hash,
+                         abortReason.isEmpty() ? QStringLiteral("VERIFIED_NO_COMMIT") : abortReason);
+        require(!native || abortReason.isEmpty() || observed["status"] != "committed",
+                "OUTCOME_UNKNOWN", "Committed outcome conflicts with the retained abort intent");
+        return observed;
+    }
+    using Kind = State::Recovery::Kind;
+    if (!s.recovery || s.recovery->id != id || s.recovery->hash != hash ||
+        (!native && s.recovery->kind == Kind::Begin))
+        return observed;
+    auto operation = *s.recovery;
+    s.load(&operation);
+    s.recovery.reset();
+    try {
+        auto verified = lookup(id, hash);
+        if ((verified["status"] == "committed" && operation.kind == Kind::Commit &&
+             abortReason.isEmpty()) ||
+            (verified["status"] == "aborted" && operation.kind == Kind::Abort))
+            return verified;
+        if (allowAbsent && operation.kind == Kind::Begin && !abortReason.isEmpty() &&
+            verified["status"] == "unknown" && id == QString::number(s.checkpoint.nextId)) {
+            verified["status"] = "absent";
+            verified.remove("reconciliationRequired");
+            return verified;
+        }
+        require(verified["status"] == "pending", "OUTCOME_UNKNOWN",
+                "Checkpoint does not verify the retained outcome operation");
+        if (operation.kind != Kind::Abort) {
+            require(operation.kind != Kind::Begin || !abortReason.isEmpty(), "OUTCOME_UNKNOWN",
+                    "Uncertain begin requires the retained abort reason");
+            operation.kind = Kind::Abort;
+            operation.abortReason =
+                abortReason.isEmpty() ? QStringLiteral("VERIFIED_NO_COMMIT") : abortReason;
+        }
+        operation.replacement = s.checkpointFingerprint;
+        return abort(id, hash, operation.abortReason);
+    } catch (...) {
+        if (!s.unknown) {
+            s.recovery = std::move(operation);
+            s.unknown = true;
+        }
+        throw;
+    }
+}
+QJsonObject OutcomeStore::begin(const Document &base, const QString &hash, int ttl,
+                                const BeforeBeginWrite &beforeWrite) {
     auto &s = *state_;
     s.ready();
     require(base.identity() == s.doc.toStdString(), "WRONG_DOCUMENT",
@@ -396,8 +487,11 @@ QJsonObject OutcomeStore::begin(const Document &base, const QString &hash, int t
                        {"finishedAt", QJsonValue()},
                        {"result", QJsonObject{}}};
     next.records[id] = record;
-    s.write(std::move(next));
-    return s.publicResult(record);
+    auto response = s.publicResult(record);
+    if (beforeWrite)
+        beforeWrite(id, hash);
+    s.write(std::move(next), State::Recovery{State::Recovery::Kind::Begin, id, hash, {}, {}});
+    return response;
 }
 QJsonObject OutcomeStore::abort(const QString &id, const QString &hash, const QString &reason) {
     auto &s = *state_;
@@ -412,18 +506,23 @@ QJsonObject OutcomeStore::abort(const QString &id, const QString &hash, const QS
     record["result"] = QJsonObject{{"reason", reason}};
     auto next = s.checkpoint;
     next.records[id] = record;
-    s.write(std::move(next));
-    return s.publicResult(record);
+    auto response = s.publicResult(record);
+    s.write(std::move(next), State::Recovery{State::Recovery::Kind::Abort, id, hash, reason, {}});
+    return response;
 }
 QJsonObject OutcomeStore::commit(const QString &id, const QString &hash, const Document &before,
-                                 const Document &after, const QJsonObject &result) {
+                                 const Document &after, const QJsonObject &result,
+                                 const std::function<void()> &beforeExpiryAbort) {
     auto &s = *state_;
     auto record = s.record(id, hash);
     if (record["status"] != "pending")
         return s.publicResult(record);
     const auto now = s.time();
-    if (now >= timestamp(record["expiresAt"]))
+    if (now >= timestamp(record["expiresAt"])) {
+        if (beforeExpiryAbort)
+            beforeExpiryAbort();
         return abort(id, hash, "expired_before_commit");
+    }
     require(before.identity() == s.doc.toStdString() && after.identity() == before.identity(),
             "WRONG_DOCUMENT", "Commit targets another document");
     const auto revision = integer(record["baseRevision"]);
@@ -454,7 +553,7 @@ QJsonObject OutcomeStore::commit(const QString &id, const QString &hash, const D
     // Allocate the response before the durability boundary. Returning it must not
     // leave a successful disk commit hidden behind a later allocation failure.
     auto response = s.publicResult(record);
-    s.write(std::move(next));
+    s.write(std::move(next), State::Recovery{State::Recovery::Kind::Commit, id, hash, {}, {}});
     return response;
 }
 std::vector<QJsonObject> OutcomeStore::pendingRequests() const {

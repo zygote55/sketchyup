@@ -1,9 +1,13 @@
 #include "automation/commands.hpp"
+#include "automation/compact_preparation.hpp"
+#include "automation/session.hpp"
 #include "automation/transaction_coordinator.hpp"
 #include "core/components.hpp"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <csignal>
 #include <future>
@@ -120,6 +124,8 @@ int main(int argc, char **argv) {
                       recovered.document().dirty() && recovered.document().history().total == 1 &&
                       recovered.document().history().entries[0].metadata.taskId ==
                           "original-task" &&
+                      recovered.statusCompact(id, hash) == committed &&
+                      recovered.reconcileCompact(id, hash) == committed &&
                       recovered.commit(id, hash) == committed,
                   "Explicit recovery must restore candidate, outcome and original undo entry "
                   "without replay");
@@ -127,6 +133,41 @@ int main(int argc, char **argv) {
             check(recovered.document().dirty() &&
                       recovered.document().displayUnits() == DisplayUnit::Millimeters,
                   "Recovered undo baseline must not pretend to be an explicit save");
+        }
+        {
+            const auto presentation = loadDocument(
+                QStringLiteral(SOURCE_DIR "/tests/fixtures/presentation-v30.sketchyup"));
+            const auto presentationRoot = files.filePath("presentation");
+            const QJsonArray commands{
+                QJsonObject{{"command", "camera_path.update"}, {"path", "1"}, {"name", "New Tour"}},
+                QJsonObject{{"command", "render_preset.update"},
+                            {"preset", "1"},
+                            {"name", "New Final"}}};
+            QJsonObject prepared, receipt;
+            QByteArray checkpoint;
+            {
+                TransactionCoordinator actor(presentation, presentationRoot);
+                prepared = actor.prepare(batch(actor.document(), commands));
+                receipt = actor.commit(prepared["requestId"].toString(),
+                                       prepared["payloadHash"].toString());
+                check(receipt["status"] == "committed", "Presentation updates must commit");
+                checkpoint = encodeContainer(actor.document());
+            }
+            TransactionCoordinator::Options options;
+            options.mode = TransactionCoordinator::OpenMode::RecoverLatest;
+            TransactionCoordinator recovered(presentation, presentationRoot, options);
+            check(encodeContainer(recovered.document()) == checkpoint &&
+                      recovered.document().history().total == 1 &&
+                      recovered.commit(prepared["requestId"].toString(),
+                                       prepared["payloadHash"].toString()) == receipt,
+                  "Restart restores the presentation checkpoint, undo entry and commit receipt");
+            recovered.edit([](Document &doc) { doc.undo(); });
+            for (const auto &[id, path] : presentation.cameraPaths())
+                check(*recovered.document().cameraPaths().at(id) == *path,
+                      "Recovered undo restores original camera paths");
+            for (const auto &[id, preset] : presentation.renderPresets())
+                check(*recovered.document().renderPresets().at(id) == *preset,
+                      "Recovered undo restores original render presets");
         }
         {
             TransactionCoordinator actor(room, files.path() + "/stale");
@@ -270,10 +311,12 @@ int main(int argc, char **argv) {
                 room, files.path() + "/fault-" + QString::number(int(phase)), options);
             const auto p = actor.prepare(batch(actor.document()));
             const auto r = p["requestId"].toString(), h = p["payloadHash"].toString();
+            const auto other = actor.prepare(batch(actor.document()));
+            const auto otherId = other["requestId"].toString();
             armed = true;
             bool failed = false;
             try {
-                actor.commit(r, h);
+                actor.commitCompact(r, h);
             } catch (const std::runtime_error &) {
                 failed = true;
             }
@@ -283,6 +326,9 @@ int main(int argc, char **argv) {
             if (phase == OutcomeStore::Phase::AfterFileSync) {
                 check(!actor.uncertain() && actor.status(r, h)["status"] == "pending",
                       "Pre-rename failure preserves retryable pending state");
+                check(actor.reconcileCompact(otherId, h)["status"] == "pending" &&
+                          actor.statusCompact(r, h)["status"] == "pending",
+                      "Unrelated reconciliation leaves both proposals pending before replacement");
                 check(actor.commit(r, h)["status"] == "committed",
                       "Safe retry after confirmed nonreplacement commits once");
             } else {
@@ -291,12 +337,23 @@ int main(int argc, char **argv) {
                 rejects("OUTCOME_UNKNOWN",
                         [&] { actor.edit([](Document &doc) { doc.move(8, {1, 0, 0}); }); });
                 rejects("OUTCOME_UNKNOWN", [&] { actor.cancel(r, h); });
-                const auto resolved = actor.reconcile();
+                const auto alternateHash = QString(64, h[0] == '0' ? '1' : '0');
+                rejects("REQUEST_CONFLICT", [&] { actor.reconcileCompact(r, alternateHash); });
+                check(actor.statusCompact(r, h)["status"] == "unknown" &&
+                          actor.reconcileCompact(otherId, h)["status"] == "unknown" &&
+                          actor.uncertain() && encodeContainer(actor.document()) == original,
+                      "Unrelated pair cannot verify or publish an uncertain commit");
+                const auto resolved = phase == OutcomeStore::Phase::AfterDirectorySync
+                                          ? actor.reconcile()
+                                          : actor.reconcileCompact(r, h);
                 check(resolved["status"] == "committed" &&
                           actor.document().revision() == baseRevision + 1 &&
                           actor.document().history().total == 1 && !actor.uncertain(),
                       "Reconciliation must publish the verified candidate exactly once");
-                check(actor.commit(r, h) == resolved && actor.document().history().total == 1,
+                check(actor.reconcileCompact(r, h) == resolved &&
+                          actor.commit(r, h) == resolved &&
+                          actor.statusCompact(otherId, h)["status"] == "pending" &&
+                          actor.document().history().total == 1,
                       "Reconciled retry returns original receipt");
             }
         }
@@ -313,6 +370,10 @@ int main(int argc, char **argv) {
             armed = false;
             check(actor.uncertain() && encodeContainer(actor.document()) == original,
                   "Uncertain identity issuance cannot mutate the model");
+            const auto unissuedHash = QString(64, '0');
+            check(actor.reconcileCompact("1", unissuedHash)["status"] == "unknown" &&
+                      actor.uncertain(),
+                  "Scoped reconciliation cannot resolve uncertain identity issuance");
             actor.reconcile();
             const auto p = actor.prepare(batch(actor.document()));
             check(p["requestId"] == "2" && !actor.uncertain(),
@@ -324,7 +385,7 @@ int main(int argc, char **argv) {
             const auto path =
                 QDir(conflictRoot)
                     .filePath(QString::fromStdString(room.identity()) + "-1/OUTCOMES");
-            bool armed = false;
+            bool armed = false, loseAbortReply = false;
             TransactionCoordinator::Options options;
             options.fault = [&](auto phase) {
                 if (armed && phase == OutcomeStore::Phase::AfterFileSync) {
@@ -335,20 +396,292 @@ int main(int argc, char **argv) {
                           "Make conflicting directory nonempty");
                     blocker.write("conflict");
                 }
+                if (loseAbortReply && phase == OutcomeStore::Phase::AfterRename)
+                    throw std::runtime_error("lost abort response");
             };
             TransactionCoordinator actor(room, conflictRoot, options);
             const auto p = actor.prepare(batch(actor.document()));
             const auto r = p["requestId"].toString(), h = p["payloadHash"].toString();
+            const auto otherId = actor.prepare(batch(actor.document()))["requestId"].toString();
             armed = true;
             rejects("OUTCOME_UNKNOWN", [&] { actor.commit(r, h); });
             armed = false;
             check(QDir(path).removeRecursively() && QFile::rename(path + ".old", path),
                   "Restore original pending checkpoint for reconciliation");
-            const auto outcome = actor.reconcile();
+            loseAbortReply = true;
+            rejects("OUTCOME_UNKNOWN", [&] { actor.reconcileCompact(r, h); });
+            loseAbortReply = false;
+            check(actor.reconcileCompact(otherId, h)["status"] == "unknown" &&
+                      actor.uncertain() && encodeContainer(actor.document()) == original,
+                  "An uncertain reconciliation abort keeps the original candidate fenced");
+            const auto outcome = actor.reconcileCompact(r, h);
             check(outcome["status"] == "aborted" &&
                       outcome["result"].toObject()["reason"] == "VERIFIED_NO_COMMIT" &&
-                      encodeContainer(actor.document()) == original && !actor.uncertain(),
+                      encodeContainer(actor.document()) == original && !actor.uncertain() &&
+                      actor.statusCompact(otherId, h)["status"] == "pending",
                   "Verified failed replacement must abort without publishing a candidate");
+        }
+        {
+            using Phase = OutcomeStore::Phase;
+            const auto abortRoot = files.path() + "/uncertain-discard";
+            const auto path = QDir(abortRoot)
+                                  .filePath(QString::fromStdString(room.identity()) + "-1/OUTCOMES");
+            bool loseReply = false;
+            TransactionCoordinator::Options options;
+            options.fault = [&](Phase phase) {
+                if (loseReply && phase == Phase::AfterRename)
+                    throw std::runtime_error("lost discard response");
+            };
+            TransactionCoordinator actor(room, abortRoot, options);
+            const auto p = actor.prepare(batch(actor.document()));
+            const auto r = p["requestId"].toString(), h = p["payloadHash"].toString();
+            check(QFile::copy(path, path + ".divergent"), "Preserve a divergent checkpoint");
+            const auto otherId = actor.prepare(batch(actor.document()))["requestId"].toString();
+            check(QFile::copy(path, path + ".old"), "Preserve checkpoint before discard");
+            loseReply = true;
+            rejects("OUTCOME_UNKNOWN", [&] { actor.cancelCompact(r, h); });
+            check(QFile::remove(path) && QFile::rename(path + ".divergent", path),
+                  "Replace the checkpoint with a valid divergent version");
+            rejects("OUTCOME_UNKNOWN", [&] { actor.reconcileCompact(r, h); });
+            check(actor.uncertain(), "Divergent evidence keeps the binding blocked");
+            check(QFile::remove(path) && QFile::rename(path + ".old", path),
+                  "Restore the checkpoint from before the discard");
+            check(actor.reconcileCompact(otherId, h)["status"] == "unknown" && actor.uncertain(),
+                  "Unrelated reconciliation cannot retry the discard");
+            // The scoped retry itself may lose its reply. Resolve the verified abort on retry.
+            rejects("OUTCOME_UNKNOWN", [&] { actor.reconcileCompact(r, h); });
+            loseReply = false;
+            const auto outcome = actor.reconcileCompact(r, h);
+            check(outcome["status"] == "aborted" &&
+                      outcome["result"].toObject()["reason"] == "CANCELLED" &&
+                      actor.statusCompact(otherId, h)["status"] == "pending" &&
+                      encodeContainer(actor.document()) == original && !actor.uncertain(),
+                  "Scoped discard preserves its reason and never publishes a candidate");
+        }
+        {
+            auto now = StagingSession::Clock::now();
+            TransactionCoordinator::Options options;
+            options.monotonic = [&] { return now; };
+            TransactionCoordinator actor(room, files.path() + "/scoped-expiry", options);
+            const auto first = actor.prepare(batch(actor.document()), 1);
+            const auto second = actor.prepare(batch(actor.document()), 1);
+            const auto r = first["requestId"].toString(), h = first["payloadHash"].toString();
+            const auto otherId = second["requestId"].toString();
+            now += std::chrono::seconds(1);
+            const auto retained = actor.retainedStagingBytes();
+            check(actor.statusCompact(r, h)["status"] == "pending" &&
+                      actor.retainedStagingBytes() == retained,
+                  "Scoped status observes expired pending work without retiring staging");
+            const auto outcome = actor.reconcileCompact(r, h);
+            check(outcome["status"] == "aborted" &&
+                      outcome["result"].toObject()["reason"] == "EXPIRED" &&
+                      actor.statusCompact(otherId, h)["status"] == "pending" &&
+                      actor.retainedStagingBytes() > 0 &&
+                      actor.retainedStagingBytes() < retained,
+                  "Scoped reconciliation retires only the requested expired staging");
+        }
+        {
+            using Phase = OutcomeStore::Phase;
+            const auto nativeRoot = files.path() + "/native-begin";
+            const auto path = QDir(nativeRoot)
+                                  .filePath(QString::fromStdString(room.identity()) + "-1/OUTCOMES");
+            QString requestId, payloadHash;
+            const auto hash = QString(64, 'a');
+            bool blockRename = false, loseReply = false;
+            TransactionCoordinator::Options options;
+            options.fault = [&](Phase phase) {
+                if (blockRename && phase == Phase::AfterFileSync) {
+                    check(requestId == "1" && payloadHash == hash,
+                          "Native seal reports the allocated pair before writing");
+                    check(QFile::rename(path, path + ".old") && QDir().mkdir(path),
+                          "Block checkpoint replacement for the uncertain seal");
+                }
+                if (loseReply && phase == Phase::AfterRename)
+                    throw std::runtime_error("lost native checkpoint response");
+            };
+            TransactionCoordinator actor(room, nativeRoot, options);
+            StagingSession source;
+            const auto staged = source.prepare(actor.document(), batch(actor.document()));
+            const auto stageId = staged["stageId"].toString();
+            const auto seal = [&] {
+                return actor.sealNative(source, stageId, 60, hash,
+                                        [&](const QString &id, const QString &hash) {
+                                            requestId = id;
+                                            payloadHash = hash;
+                                        });
+            };
+            blockRename = true;
+            rejects("OUTCOME_UNKNOWN", seal);
+            blockRename = false;
+            check(QDir().rmdir(path) && QFile::rename(path + ".old", path),
+                  "Restore the verified pre-seal checkpoint");
+            const auto otherHash = QString(64, 'b');
+            check(actor.reconcileNative(requestId, otherHash, "SEAL_FAILED", true)["status"] ==
+                          "unknown" &&
+                      actor.uncertain(),
+                  "A mismatched prospective pair cannot reconcile a native seal");
+            rejects("OUTCOME_UNKNOWN",
+                    [&] { actor.reconcileNative(requestId, payloadHash, "SEAL_FAILED", false); });
+            check(actor.uncertain() &&
+                      actor.reconcileNative(requestId, payloadHash, "SEAL_FAILED", true)["status"] ==
+                          "absent" &&
+                      !actor.uncertain() && actor.retainedStagingBytes() == 0,
+                  "Only uncertain seal recovery can verify prospective identity absence");
+
+            loseReply = true;
+            rejects("OUTCOME_UNKNOWN", seal);
+            check(actor.uncertain() && actor.retainedStagingBytes() > 0,
+                  "An uncertain native begin retains the exact staging binding");
+            rejects("OUTCOME_UNKNOWN",
+                    [&] { actor.reconcileNative(requestId, payloadHash, "SEAL_FAILED", true); });
+            loseReply = false;
+            const auto retired = actor.reconcileNative(requestId, payloadHash, "SEAL_FAILED", true);
+            check(retired["status"] == "aborted" &&
+                      retired["result"].toObject()["reason"] == "SEAL_FAILED" &&
+                      !actor.uncertain() && actor.retainedStagingBytes() == 0 &&
+                      encodeContainer(actor.document()) == original,
+                  "An accepted uncertain seal is retired with its original reason");
+            const auto next = seal();
+            check(next["requestId"] == requestId && next["payloadHash"] == payloadHash &&
+                      requestId == "2" &&
+                      actor.cancelNative(requestId, payloadHash, "DISCARDED")["result"]
+                              .toObject()["reason"] == "DISCARDED",
+                  "Native seal and cancellation preserve the allocated pair and caller reason");
+        }
+        for (const bool wallExpiry : {false, true}) {
+            using Phase = OutcomeStore::Phase;
+            bool armed = false, expiryNoted = false;
+            auto wall = QDateTime::currentDateTimeUtc();
+            TransactionCoordinator::Options options;
+            options.wallClock = [&] { return wall; };
+            options.fault = [&](Phase phase) {
+                if (armed && phase == Phase::BeforeWrite)
+                    check(expiryNoted, "Native expiry intent precedes abort checkpoint work");
+                if (armed && phase == Phase::AfterRename)
+                    throw std::runtime_error("lost native expiry abort response");
+            };
+            TransactionCoordinator actor(
+                room, files.path() + (wallExpiry ? "/native-wall-expiry" : "/native-lease-expiry"),
+                options);
+            StagingSession source;
+            const auto staged = source.prepare(actor.document(), batch(actor.document()));
+            const auto prepared = actor.sealNative(
+                source, staged["stageId"].toString(), 60, QString(64, 'a'),
+                [](const QString &, const QString &) {});
+            const auto id = prepared["requestId"].toString(),
+                       hash = prepared["payloadHash"].toString();
+            const auto other = actor.prepare(batch(actor.document()));
+            if (wallExpiry)
+                wall = wall.addSecs(60);
+            armed = true;
+            rejects("OUTCOME_UNKNOWN", [&] {
+                actor.commitNative(id, hash, [wallExpiry] { return wallExpiry; },
+                                   [&] { expiryNoted = true; });
+            });
+            armed = false;
+            check(expiryNoted && actor.uncertain() && encodeContainer(actor.document()) == original,
+                  "Uncertain native expiry retains the fence and never publishes");
+            const auto retired = actor.reconcileNative(id, hash, "EXPIRED", false);
+            check(retired["status"] == "aborted" &&
+                      retired["result"].toObject()["reason"] ==
+                          (wallExpiry ? "expired_before_commit" : "EXPIRED") &&
+                      actor.statusCompact(other["requestId"].toString(),
+                                          other["payloadHash"].toString())["status"] == "pending" &&
+                      !actor.uncertain() && actor.document().history().total == 0,
+                  "Native expiry reconciliation verifies only its own abort");
+        }
+        {
+            AutomationSession session({.input = {},
+                                       .output = files.filePath("compact.sketchyup"),
+                                       .outcomes = files.filePath("compact-seal"),
+                                       .create = true});
+            const auto &doc = session.document();
+            const auto documentId = QString::fromStdString(doc.identity());
+            const auto revision = QString::number(doc.revision());
+            const QJsonObject history{{"label", "Create and measure panel"},
+                                      {"taskId", "compact-task"},
+                                      {"request", "Make a one-square-meter panel"},
+                                      {"assistant", true}};
+            const auto request = [&](const QString &operation, QJsonObject fields) {
+                fields["apiVersion"] = 1;
+                fields["documentId"] = documentId;
+                fields["operation"] = "transaction." + operation;
+                return fields;
+            };
+            const auto opened = session.execute(
+                request("begin", {{"expectedRevision", revision}, {"history", history}}));
+            const auto draftId = opened["transactionId"].toString();
+            const auto face = compactCommandDescription("geometry.face")["example"].toObject();
+            const auto measurement =
+                compactCommandDescription("assert.measurement")["example"].toObject();
+            const auto steps = compileCompactSteps(
+                {}, {QJsonObject{{"stepId", "panel"}, {"input", face}},
+                     QJsonObject{{"stepId", "area"}, {"input", measurement}}},
+                CompactStepClass::Create);
+            const CompactTargetResolver resolve =
+                [](const QString &, CompactTargetKind, const Document &, qsizetype) -> Id {
+                throw std::runtime_error("Step output should resolve within the candidate");
+            };
+            {
+                StagingSession scoped;
+                CompactPreparation preparation{
+                    steps, resolve, {}, [](const Document &candidate, Id id, qsizetype index) {
+                        if (index == 1) {
+                            check(id && candidate.bodies().contains(id),
+                                  "Scope checks receive the resolved target in the private candidate");
+                            throw InspectionError("PERMISSION_DENIED", "Target is outside scope");
+                        }
+                    }};
+                auto input = batch(doc, steps.steps);
+                input["history"] = history;
+                bool rejected = false;
+                try {
+                    scoped.prepare(doc, input, 60, InspectionSurface::External, &preparation);
+                } catch (const CompactStepError &error) {
+                    rejected = error.code() == "INVALID_STEP_REFERENCE";
+                }
+                check(rejected && scoped.retainedCount() == 0 && doc.bodies().empty(),
+                      "Denied dependent scope leaves staging and the live document unchanged");
+            }
+            const auto validationsBeforeApply = Document::incrementalValidationCount();
+            const auto staged = session.applyCompact(
+                request("apply", {{"transactionId", draftId}, {"expectedVersion", 0},
+                                  {"operationId", "panel"}}),
+                steps, resolve);
+            const auto validationsAfterApply = Document::incrementalValidationCount();
+            check(validationsAfterApply > validationsBeforeApply,
+                  "The fixture detects execution of the face edit");
+            const auto outputs = staged["createdIds"].toObject();
+            const auto created = outputs["created"].toArray();
+            check(created.size() == 1 && outputs["assertions"].toArray().size() == 1,
+                  "Original compact preparation produced the body and final assertion");
+            auto resolved = measurement;
+            resolved["body"] = created.at(0);
+            const QJsonArray commands{steps.steps.at(0).toObject().value("input"), resolved};
+            auto expectedBatch = batch(doc, commands);
+            expectedBatch["history"] = history;
+            const auto expectedHash = QString::fromLatin1(
+                QCryptographicHash::hash(QJsonDocument(expectedBatch).toJson(QJsonDocument::Compact),
+                                         QCryptographicHash::Sha256)
+                    .toHex());
+
+            const auto preview =
+                request("preview", {{"transactionId", draftId}, {"expectedVersion", 1}});
+            const auto sealed = session.execute(preview);
+            const auto r = sealed["requestId"].toString(), h = sealed["payloadHash"].toString();
+            const auto repeated = session.execute(preview);
+            check(r == "1" && h == expectedHash && repeated["requestId"] == r &&
+                      repeated["payloadHash"] == h && sealed["createdIds"] == outputs &&
+                      doc.bodies().empty() && session.statusCompact(r, h)["status"] == "pending" &&
+                      Document::incrementalValidationCount() == validationsAfterApply,
+                  "Compact seal durably binds resolved v1 inputs and outputs without replay");
+            const auto receipt = session.commitCompact(r, h);
+            const auto result = receipt["result"].toObject();
+            check(receipt["status"] == "committed" && result["created"] == created &&
+                      result["assertions"] == outputs["assertions"] &&
+                      result["undo"].toObject()["taskId"] == "compact-task" &&
+                      doc.history().total == 1 && session.commitCompact(r, h) == receipt,
+                  "Compact commit publishes the staged result and retains its terminal receipt");
         }
         {
             const auto killedRoot = files.path() + "/killed-coordinator";

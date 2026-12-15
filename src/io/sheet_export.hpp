@@ -53,7 +53,7 @@ const char *sheetExportSeverityName(SheetExportSeverity severity);
 //   blocking unless opted in: viewBroken (allowBroken), viewChanged (allowChanged),
 //                             rasterUnavailable (allowBroken);
 //   warning:                  fontSubstituted, fontOutlined, missingGlyphs, itemBroken,
-//                             sceneReferencesMissing;
+//                             annotationBroken, sceneReferencesMissing;
 //   info:                     scaleSummary, rasterViews.
 // An opted-in finding keeps its code and becomes a warning with optedIn set.
 struct SheetExportFinding {
@@ -116,7 +116,9 @@ struct SheetExport {
 // Runs the preflight and paints every page into a PDF in memory. The reconciliation
 // report is also attached to the PDF as "sheet-export-report.json". Throws
 // SheetExportError(EXPORT_BLOCKED) while a blocking finding is unresolved.
-SheetExport renderSheetsPdf(const Document &doc, const SheetExportOptions &options);
+inline constexpr qsizetype defaultSheetPdfByteLimit = 512 * 1024 * 1024;
+SheetExport renderSheetsPdf(const Document &doc, const SheetExportOptions &options,
+                            qsizetype byteLimit = defaultSheetPdfByteLimit);
 // renderSheetsPdf, then publishes the PDF atomically at a new path (publishNewFile:
 // an existing file is never replaced, and a failure leaves no partial file).
 SheetExport exportSheetsPdf(const Document &doc, const SheetExportOptions &options,

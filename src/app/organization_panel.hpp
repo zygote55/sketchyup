@@ -81,6 +81,9 @@ class OrganizationPanel : public QWidget {
     std::vector<EntityRow> entityRows() const;
     std::vector<TagRow> tagRows() const;
     bool selectionShown() const;
+    QTreeWidgetItem *wallRooms_{};
+    std::shared_ptr<const WallRoomPlan> shownWallRooms_;
+    void refreshWallRooms(bool newDocument = false);
     std::vector<EntityRow> shownEntities_;
     std::vector<TagRow> shownTags_;
     bool attempt(const std::function<void()> &operation);

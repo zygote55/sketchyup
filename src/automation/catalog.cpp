@@ -8,11 +8,17 @@
 #include "automation/drawing_sheet_commands.hpp"
 #include "automation/component_parameter_commands.hpp"
 #include "automation/section_commands.hpp"
+#include "automation/measurement_assertions.hpp"
+#include "core/clearance.hpp"
 #include "core/copy_array.hpp"
+#include "core/placement_layout.hpp"
 namespace sketchy {
 namespace {
 QJsonObject number() { return {{"type", "number"}}; }
 QJsonObject edgeStrokeSchema();
+QJsonObject choice(QJsonArray values) {
+    return {{"type", "string"}, {"enum", values}};
+}
 QJsonObject modelStyleSchema() {
     const QJsonObject rgb{{"type", "array"}, {"minItems", 3}, {"maxItems", 3},
                           {"items", QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}};
@@ -47,6 +53,13 @@ QJsonObject stableId(bool zero = false) {
             {"pattern", zero ? "^(0|[1-9][0-9]*)$" : "^[1-9][0-9]*$"},
             {"maxLength", 20},
             {"description", "Canonical uint64 decimal string"}};
+}
+QJsonObject wallNodeSchema(bool tee) {
+    return {{"type", "object"},
+            {"properties", tee ? QJsonObject{{"carrier", stableId()}, {"station", number()}}
+                               : QJsonObject{{"x", number()}, {"y", number()}}},
+            {"required", tee ? QJsonArray{"carrier", "station"} : QJsonArray{"x", "y"}},
+            {"additionalProperties", false}};
 }
 // R100.b2: a material's real-world texture size in metres, or null for none (one metre).
 QJsonObject textureSizeSchema() {
@@ -102,6 +115,22 @@ QJsonObject spec(QString name, QString label, QString category, QJsonObject prop
                                        {"additionalProperties", false}}},
             {"validation", "Schema plus authoritative geometry, document and resource validation"},
             {"undo", "one batch history item"}};
+}
+QJsonObject fixedWallRuleSpec() {
+    auto entry = spec("wall.rule.fixed", "Set a fixed opening offset along its host wall", "Walls",
+                      {{"wall", stableId()}, {"placement", stableId()},
+                       {"anchor", choice({"start", "end", "opening"})}, {"driver", stableId()},
+                       {"offset", QJsonObject{{"type", "number"},
+                                              {"description", "Signed offset in metres along the host axis"}}}},
+                      {"wall", "placement", "anchor", "offset"});
+    auto parameters = entry["parameters"].toObject();
+    parameters["oneOf"] = QJsonArray{
+        QJsonObject{{"properties", QJsonObject{{"anchor", choice({"start", "end"})}}},
+                     {"not", QJsonObject{{"required", QJsonArray{"driver"}}}}},
+        QJsonObject{{"properties", QJsonObject{{"anchor", QJsonObject{{"const", "opening"}}}}},
+                     {"required", QJsonArray{"driver"}}}};
+    entry["parameters"] = parameters;
+    return entry;
 }
 QJsonObject textSpec(bool creating) {
     auto properties = textSettingsProperties();
@@ -342,15 +371,38 @@ QJsonObject textureMappingSpec(const QJsonObject &point, const QJsonObject &spac
         {"body", "face", "side", "space", "projection"});
 }
 } // namespace
-QJsonArray commandCatalog() {
+static QJsonArray buildCommandCatalog() {
     auto coordinate = QJsonObject{
         {"type", "number"}, {"minimum", -coordinateLimit}, {"maximum", coordinateLimit}};
     auto point = list(coordinate, 3, 3);
     const QJsonObject space{{"type", "string"}, {"enum", QJsonArray{"local", "world"}}};
+    const QJsonObject layoutAxis{{"type", "string"}, {"enum", QJsonArray{"x", "y", "z"}}};
+    auto layoutFrame = stableId(true);
+    layoutFrame["description"] = "0 for world axes, or a fixed context ID for its local axes";
+    auto layoutTargets = [](int minimum) {
+        auto schema = list(stableId(), minimum, maxLayoutPlacements);
+        schema["uniqueItems"] = true;
+        schema["description"] = "Independent whole placements; extents include descendant geometry";
+        return schema;
+    };
     auto affine = list(number(), 16, 16);
+    auto clearanceTargets = list(stableId(), 2, maxAssertionTargets);
+    clearanceTargets["uniqueItems"] = true;
+    clearanceTargets["description"] = "Explicit solid geometry bodies; checks every distinct pair";
     affine["description"] = "Column-major affine 4x4. Translation is at indices 12, 13, 14. "
                             "Transform only inspected vertex IDs to preserve member thickness; "
                             "uniform bounds scaling changes thickness.";
+    const auto wallPoint = wallNodeSchema(false);
+    const auto wallTee = wallNodeSchema(true);
+    const QJsonObject wallPosition{{"oneOf", QJsonArray{wallPoint, wallTee}},
+                                   {"description", "Point XY in metres or a station in metres along the carrier axis"}};
+    const QJsonObject wallEndpoint{{"oneOf", QJsonArray{stableId(), wallPoint, wallTee}},
+                                   {"description", "Existing node ID, new point XY in metres, or a new tee station in metres"}};
+    auto wallRuleMembers = list(stableId(), 2, static_cast<int>(maxWallRuleMembers));
+    wallRuleMembers["uniqueItems"] = true;
+    wallRuleMembers["description"] = "Opening placements in start-to-end order; the first is the rule key";
+    const QJsonObject wallRuleMargin{{"type", "number"}, {"minimum", 0},
+                                    {"description", "Additional clearance in metres at this wall end"}};
     QJsonArray result{
         spec("assert.measurement", "Require a final batch measurement to match", "Verification",
              {{"body", stableId()}, {"space", space},
@@ -360,6 +412,13 @@ QJsonArray commandCatalog() {
               {"tolerance", QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1},
                   {"description", "Explicit absolute tolerance in m, m2 or m3; bounds compare each axis"}}}},
              {"body", "space", "metric", "expected", "tolerance"}),
+        spec(clearanceAssertionCommand, "Require final world-space clearance between solids", "Verification",
+             {{"bodies", clearanceTargets},
+              {"minimumDistance", QJsonObject{{"type", "number"}, {"minimum", 0},
+                  {"description", "Inclusive minimum in metres between separated solids; contact fails"}}},
+              {"pairBudget", QJsonObject{{"type", "integer"}, {"minimum", 0},
+                  {"maximum", int(clearancePairLimit)}, {"default", int(clearancePairLimit)}}}},
+             {"bodies", "minimumDistance"}),
         referenceImageSpec(true), referenceImageSpec(false),
         spec("reference_image.calibrate", "Calibrate an image to a known world length", "Reference images",
              {{"body", stableId()},
@@ -624,6 +683,34 @@ QJsonArray commandCatalog() {
               {"width", QJsonObject{{"type", "number"}, {"minimum", .3}, {"maximum", 10}}},
               {"scope", QJsonObject{{"const", "instance"}}}},
              {"body", "width", "scope"}),
+        spec("wall.create", "Create a straight wall in the document wall graph", "Walls",
+             {{"start", wallEndpoint}, {"end", wallEndpoint}, {"thickness", number()},
+              {"justification", choice({"center", "left", "right"})},
+              {"height", number()}, {"elevation", number()}},
+             {"start", "end", "thickness"}),
+        spec("wall.move_node", "Move a point or tee node in the wall graph", "Walls",
+             {{"node", stableId()}, {"position", wallPosition}}, {"node", "position"}),
+        spec("wall.detach_end", "Detach a joined wall end to a free XY point", "Walls",
+             {{"wall", stableId()}, {"end", choice({"start", "end"})}, {"position", wallPoint}},
+             {"wall", "end", "position"}),
+        spec("wall.slide", "Slide a tee-to-tee wall along its left normal", "Walls",
+             {{"wall", stableId()}, {"distance", number()}}, {"wall", "distance"}),
+        spec("wall.opening.set", "Bind or update a rectangular wall opening", "Walls",
+             {{"placement", stableId()}, {"wall", stableId()}, {"side", choice({"left", "right"})},
+              {"kind", choice({"door", "window"})}, {"station", number()}, {"sill", number()},
+              {"width", number()}, {"height", number()}},
+             {"placement", "wall", "side", "kind", "station", "sill", "width", "height"}),
+        spec("wall.opening.detach", "Release a wall opening and keep its placement", "Walls",
+             {{"placement", stableId()}}, {"placement"}),
+        spec("wall.opening.delete", "Remove a wall opening and its placement", "Walls",
+             {{"placement", stableId()}}, {"placement"}),
+        fixedWallRuleSpec(),
+        spec("wall.rule.spacing", "Set equal clear gaps between ordered wall openings", "Walls",
+             {{"wall", stableId()}, {"members", wallRuleMembers}, {"startMargin", wallRuleMargin},
+              {"endMargin", wallRuleMargin}},
+             {"wall", "members", "startMargin", "endMargin"}),
+        spec("wall.rule.release", "Release a wall rule and keep its opening stations", "Walls",
+             {{"rule", stableId()}}, {"rule"}),
         spec("geometry.face", "Draw face", "Geometry",
              {{"loops", list(list(point, 3, 10000), 1, 10000)},
               {"name", QJsonObject{{"type", "string"}, {"maxLength", 1024}}}},
@@ -844,6 +931,16 @@ QJsonArray commandCatalog() {
              {"entities", "mode", "count"}),
         spec("geometry.translate", "Move selection", "Geometry",
              {{"body", stableId()}, {"delta", point}}, {"body", "delta"}),
+        spec("layout.align", "Align placement minima, centers or maxima to a fixed anchor", "Layout",
+             {{"placements", layoutTargets(2)}, {"frame", layoutFrame}, {"axis", layoutAxis},
+              {"anchor", stableId()},
+              {"alignment", QJsonObject{{"type", "string"},
+                                         {"enum", QJsonArray{"minimum", "center", "maximum"}}}}},
+             {"placements", "frame", "axis", "anchor", "alignment"}),
+        spec("layout.distribute", "Distribute equal gaps between two fixed placements", "Layout",
+             {{"placements", layoutTargets(3)}, {"frame", layoutFrame}, {"axis", layoutAxis},
+              {"start", stableId()}, {"end", stableId()}},
+             {"placements", "frame", "axis", "start", "end"}),
         spec(
             "geometry.erase_selection", "Delete selected entities", "Geometry",
             {{"context", stableId(true)},
@@ -1076,8 +1173,14 @@ QJsonArray commandCatalog() {
         result.append(entry);
     return result;
 }
+QJsonArray commandCatalog() {
+    // The schemas are process constants. Qt shares their storage until a
+    // caller modifies its own projection (for example a transaction union).
+    static const auto entries = buildCommandCatalog();
+    return entries;
+}
 QJsonObject commandDescription(const QString &name) {
-    static const auto entries = commandCatalog();
+    const auto entries = commandCatalog();
     for (const auto &item : entries) {
         const auto command = item.toObject();
         if (command["name"] == name)

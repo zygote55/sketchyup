@@ -1,4 +1,5 @@
 #include "automation/commands.hpp"
+#include "automation/compact_mcp.hpp"
 #include "automation/extension.hpp"
 #include "automation/inspection.hpp"
 #include "automation/local_mcp.hpp"
@@ -111,10 +112,6 @@ int main(int argc, char **argv) {
     // Every operation reads the data folders the desktop application uses (the catalog library,
     // the style library, report schedules and presentation jobs), so the names are set once here.
     useApplicationDataNames();
-    // The describe queries report the Blender's video encoders through this probe. The CLI has no
-    // event loop to freeze, so it checks synchronously.
-    sketchy::PresentationVideoChecks videoChecks;
-    sketchy::installBlockingPresentationVideoProbe(videoChecks);
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addVersionOption();
@@ -141,6 +138,10 @@ int main(int argc, char **argv) {
     parser.addOption({"mcp-connect",
                       "Bridge stdio to an explicitly launched native inspection socket", "socket"});
     parser.addOption({"mcp", "Run the explicitly scoped local MCP stdio server"});
+    parser.addOption({"profile", "Use the compact MCP profile inspect or automate", "profile"});
+    parser.addOption({"grant-glb", "Grant compact Automate one new GLB destination", "file"});
+    parser.addOption({"grant-sheet-pdf", "Grant compact Automate one new sheet PDF destination", "file"});
+    parser.addOption({"images", "Allow image delivery through the compact MCP profile"});
     parser.addOption({"mcp-capabilities", "Print supported MCP version, tools and bounds"});
     parser.addOption({"recipe", "Run a versioned transaction recipe", "path"});
     parser.addOption({"recipe-capabilities", "Print recipe schema and reference rules"});
@@ -157,7 +158,7 @@ int main(int argc, char **argv) {
                       "Write a read-only quantities report of --input to a new .csv or .json file",
                       "path"});
     parser.addOption(
-        {"metrics", "Report metrics: counts,areas,volumes or all (default all)", "list"});
+        {"metrics", "Report metrics: counts,areas,volumes,architecture or all (default all excludes architecture)", "list"});
     parser.addOption({"group-by",
                       "Report grouping: none (default), kind, tag, material or definition",
                       "grouping"});
@@ -350,6 +351,79 @@ int main(int argc, char **argv) {
             std::cout << "sketchyup-cli " << SKETCHYUP_VERSION << '\n';
             return 0;
         }
+        const bool imagesGranted = parser.isSet("images");
+        const bool glb = parser.isSet("grant-glb"), pdf = parser.isSet("grant-sheet-pdf");
+        const bool asyncJob = imagesGranted || glb || pdf;
+        if ((glb && pdf) || ((glb || pdf) && parser.value("profile") != "automate"))
+            throw sketchy::InspectionError("INVALID_REQUEST",
+                                           "Choose at most one export grant with --mcp --profile automate");
+        if (imagesGranted && !parser.isSet("profile"))
+            throw sketchy::InspectionError("INVALID_REQUEST",
+                                           "--images requires --mcp --profile inspect or automate");
+        if (parser.isSet("profile")) {
+            for (const auto *option : {"profile", "input", "outcomes", "output", "grant-glb", "grant-sheet-pdf"})
+                if (parser.values(option).size() > 1)
+                    throw sketchy::InspectionError("INVALID_REQUEST",
+                                                   "Specify each compact MCP option only once");
+            const auto profile = parser.value("profile");
+            const bool automate = profile == "automate";
+            if (!parser.isSet("mcp") || (!automate && profile != "inspect"))
+                throw sketchy::InspectionError("INVALID_REQUEST",
+                                               "Choose --mcp --profile inspect or automate");
+            for (const auto &option : parser.optionNames())
+                if (option != "mcp" && option != "profile" && option != "input" && option != "images" &&
+                    !(automate && (option == "outcomes" || option == "recover-latest" ||
+                                   option == "grant-glb" || option == "grant-sheet-pdf" ||
+                                   option == "output")))
+                    throw sketchy::InspectionError("INVALID_REQUEST",
+                                                   "Option is unavailable for this MCP profile");
+            if (!parser.positionalArguments().isEmpty() || !parser.isSet("input") ||
+                !QFileInfo(parser.value("input")).isFile())
+                throw sketchy::InspectionError("INVALID_REQUEST",
+                                               "Compact MCP requires an explicit existing --input file");
+            if (automate && parser.value("outcomes").isEmpty())
+                throw sketchy::InspectionError("INVALID_REQUEST",
+                                               "Automate requires an explicit --outcomes directory");
+            QFile input, output;
+            const bool inputOpened = asyncJob
+                ? input.open(STDIN_FILENO, QIODevice::ReadOnly | QIODevice::Unbuffered)
+                : input.open(stdin, QIODevice::ReadOnly);
+            if (!inputOpened || !output.open(stdout, QIODevice::WriteOnly))
+                throw sketchy::InspectionError("INPUT_ERROR", "Cannot open automation streams");
+            // A disconnected reader should surface as an output error, including during cleanup.
+            if (asyncJob)
+                std::signal(SIGPIPE, SIG_IGN);
+            if (automate) {
+                if (parser.isSet("output") && parser.value("output").isEmpty())
+                    throw sketchy::InspectionError("INVALID_REQUEST", "Supply a save destination");
+                std::optional<sketchy::CompactExportDestination> destination;
+                if (glb || pdf) {
+                    try {
+                        destination.emplace(glb ? "glb" : "sheet-pdf",
+                                            parser.value(glb ? "grant-glb" : "grant-sheet-pdf"),
+                                            parser.value("output"), parser.value("outcomes"));
+                    } catch (const sketchy::CompactExportError &error) {
+                        throw sketchy::InspectionError(error.code.toStdString(), error.what());
+                    }
+                }
+                sketchy::AutomationSession session({parser.value("input"), parser.value("output"),
+                                                    parser.value("outcomes"), false,
+                                                    parser.isSet("recover-latest")});
+                sketchy::McpServer server(sketchy::compactMcpBackend(
+                    session.document(), sketchy::CompactMcpProfile::Automate, &session,
+                    parser.isSet("output"), imagesGranted, std::nullopt, std::move(destination)));
+                return sketchy::runMcpStream(server, input, output);
+            }
+            const auto document = sketchy::loadDocument(parser.value("input"));
+            sketchy::McpServer server(
+                sketchy::compactMcpBackend(document, sketchy::CompactMcpProfile::Inspect, nullptr,
+                                           false, imagesGranted));
+            return sketchy::runMcpStream(server, input, output);
+        }
+        // The full CLI can describe Blender's encoders synchronously. Compact
+        // bindings only inspect the model and do not install this host probe.
+        sketchy::PresentationVideoChecks videoChecks;
+        sketchy::installBlockingPresentationVideoProbe(videoChecks);
         if (parser.isSet("optional-capabilities")) {
             if (parser.optionNames().size() != 1 || !parser.positionalArguments().isEmpty())
                 throw sketchy::InspectionError("INVALID_REQUEST",
@@ -1480,7 +1554,8 @@ int main(int argc, char **argv) {
                            {"expectedRevision", QString::number(document.revision())},
                            {"query", parser.value("inspect")}};
             }
-            std::cout << QJsonDocument(sketchy::inspectDocument(document, request))
+            std::cout << QJsonDocument(sketchy::inspectDocument(
+                             document, request, nullptr, sketchy::InspectionSurface::External))
                              .toJson(QJsonDocument::Compact)
                              .toStdString()
                       << '\n';

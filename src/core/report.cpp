@@ -3,6 +3,8 @@
 #include "core/selection.hpp"
 #include "core/tag_records.hpp"
 #include "core/tags.hpp"
+#include "core/wall_projection.hpp"
+#include "core/wall_rooms.hpp"
 #include "geometry/solid.hpp"
 #include <algorithm>
 #include <array>
@@ -11,6 +13,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 
 namespace sketchy {
 namespace {
@@ -114,11 +117,94 @@ constexpr std::array<std::string_view, 10> invalidOrder{"empty",
                                                         "multiple_shells",
                                                         "analysis_limit"};
 
+template <typename Row, typename Key>
+void applyBindings(std::vector<Row> &rows, const std::optional<std::set<Key>> &bindings,
+                   ReportBindingKind kind, std::vector<ReportBindingWarning> &warnings) {
+    if (!bindings)
+        return;
+    auto missing = *bindings;
+    std::erase_if(rows, [&](const Row &row) { return !missing.erase(row.id); });
+    for (const auto &id : missing) {
+        if constexpr (std::is_same_v<Key, std::string>)
+            warnings.push_back({kind, id});
+        else
+            warnings.push_back({kind, std::to_string(id)});
+    }
+}
+
+double footprintArea(const WallQuad &quad) {
+    return (cross(quad[1] - quad[0], quad[2] - quad[0]).z +
+            cross(quad[2] - quad[0], quad[3] - quad[0]).z) * .5;
+}
+
+ReportArchitecture reportArchitecture(const Document &doc,
+                                      const ReportArchitectureRequest &request) {
+    ReportArchitecture result;
+    if (doc.wallGraph() && !doc.wallGraph()->walls.empty()) {
+        const auto &graph = *doc.wallGraph();
+        const auto plan = solveWallGraph(graph);
+        const auto rooms = deriveWallRooms(graph);
+        // A free end can be a valid branch. Warn when a boundary failure
+        // actually prevents us from reporting part of the plan.
+        for (const auto &diagnostic : rooms.diagnostics)
+            if (diagnostic.kind != WallRoomDiagnosticKind::OpenBoundary)
+                result.roomDiagnostics.push_back(diagnostic);
+        std::map<Id, ReportWallRow> walls;
+        for (const auto &[id, axis] : plan.axes)
+            walls.emplace(id, ReportWallRow{id, nameOf(doc.bodies(), id), axis.length,
+                                           footprintArea(plan.quads.at(id)) * plan.height, 0});
+        for (const auto &[id, opening] : graph.openings) {
+            auto &wall = walls.at(opening.wall);
+            // Every validated cut is full-thickness, lies between the mitres and clears other cuts.
+            const auto thickness = graph.walls.at(opening.wall).thickness;
+            wall.netVolume -= opening.width * opening.height * thickness;
+            ++wall.openingCount;
+            result.openings.push_back({id, opening.wall, opening.kind, opening.side, opening.width,
+                                       opening.height, opening.sill, opening.station, {}});
+        }
+        for (const auto &[id, wall] : walls)
+            result.walls.push_back(wall);
+
+        for (const auto &room : rooms.rooms) {
+            ReportRoomRow row{room.id, room.name, room.level, room.signedNetArea, {}, {}};
+            for (const auto &span : room.boundary)
+                row.wallIds.insert(span.wall);
+            for (auto &opening : result.openings) {
+                if (!row.wallIds.contains(opening.wall))
+                    continue;
+                const auto &axis = plan.axes.at(opening.wall);
+                const bool onBoundary = std::ranges::any_of(room.boundary, [&](const auto &span) {
+                    if (span.wall != opening.wall)
+                        return false;
+                    const auto from = dot(span.from - axis.start, axis.dir);
+                    const auto to = dot(span.to - axis.start, axis.dir);
+                    const auto [low, high] = std::minmax(from, to);
+                    return opening.station - opening.width / 2 >= low - tolerance &&
+                           opening.station + opening.width / 2 <= high + tolerance;
+                });
+                // The cut connects both finished faces. Decide membership by which room spans
+                // contain it, including when a carrier belongs to different rooms along its length.
+                if (onBoundary) {
+                    row.openingIds.insert(opening.id);
+                    opening.roomIds.push_back(room.id);
+                }
+            }
+            result.rooms.push_back(std::move(row));
+        }
+    }
+
+    // Work out relationships before filtering, so they always describe the actual plan.
+    applyBindings(result.rooms, request.rooms, ReportBindingKind::Room, result.warnings);
+    applyBindings(result.walls, request.walls, ReportBindingKind::Wall, result.warnings);
+    applyBindings(result.openings, request.openings, ReportBindingKind::Opening, result.warnings);
+    return result;
+}
+
 } // namespace
 
 ReportResult runReport(const Document &doc, const ReportRequest &request,
                        const std::set<Id> *selectedBodies, const ReportHooks &hooks) {
-    if (!request.counts && !request.areas && !request.volumes)
+    if (!request.counts && !request.areas && !request.volumes && !request.architecture)
         throw std::invalid_argument("A report needs at least one metric");
     if (request.selection && !selectedBodies)
         throw std::invalid_argument("Report selection requires explicit editor state");
@@ -298,13 +384,14 @@ ReportResult runReport(const Document &doc, const ReportRequest &request,
 
     const auto total = doc.bodies().size();
     std::size_t done = 0;
-    for (const auto &[id, record] : doc.bodies()) {
-        if (cancelled())
-            throw ReportCancelled();
-        visit(id, record);
-        if (hooks.progress)
-            hooks.progress(++done, total);
-    }
+    if (request.counts || request.areas || request.volumes)
+        for (const auto &[id, record] : doc.bodies()) {
+            if (cancelled())
+                throw ReportCancelled();
+            visit(id, record);
+            if (hooks.progress)
+                hooks.progress(++done, total);
+        }
     if (cancelled())
         throw ReportCancelled();
 
@@ -342,6 +429,11 @@ ReportResult runReport(const Document &doc, const ReportRequest &request,
     result.sheets = doc.drawingSheets().size();
     result.views = doc.drawingViews().size();
     result.items = doc.drawingItems().size();
+    if (request.architecture) {
+        result.architecture = reportArchitecture(doc, *request.architecture);
+        if (cancelled())
+            throw ReportCancelled();
+    }
     return result;
 }
 

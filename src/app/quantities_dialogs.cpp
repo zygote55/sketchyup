@@ -1,5 +1,6 @@
 #include "app/quantities_dialogs.hpp"
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -27,7 +28,7 @@ QString scheduleNameProblem(const QString &name) {
 
 ScheduleNameDialog::ScheduleNameDialog(QWidget *parent, bool rename, const QString &current,
                                        const std::set<QString> &taken, const QStringList &stored,
-                                       const QString &limitNote)
+                                       const QString &limitNote, bool canPinArchitecture)
     : QDialog(parent), taken_(taken) {
     setObjectName("scheduleNameDialog");
     setWindowTitle(rename ? "Rename schedule" : "Save as schedule");
@@ -64,6 +65,12 @@ ScheduleNameDialog::ScheduleNameDialog(QWidget *parent, bool rename, const QStri
     notStored->setObjectName("scheduleNotStored");
     notStored->setWordWrap(true);
     layout->addWidget(notStored);
+    if (canPinArchitecture) {
+        pinArchitecture_ = new QCheckBox("Pin current room, wall and opening IDs");
+        pinArchitecture_->setObjectName("schedulePinArchitecture");
+        pinArchitecture_->setToolTip("The schedule will flag pinned IDs that disappear after an edit.");
+        layout->addWidget(pinArchitecture_);
+    }
     if (!limitNote.isEmpty()) {
         auto *limit = new QLabel(limitNote);
         limit->setObjectName("scheduleLimit");
@@ -84,8 +91,12 @@ ScheduleNameDialog::ScheduleNameDialog(QWidget *parent, bool rename, const QStri
     save_->setDefault(true);
     save_->setAutoDefault(true);
     layout->addWidget(buttons);
-    // Tab walks the name, Cancel, then Save, in the order the buttons are read.
-    setTabOrder(name_, cancel);
+    if (pinArchitecture_) {
+        setTabOrder(name_, pinArchitecture_);
+        setTabOrder(pinArchitecture_, cancel);
+    } else {
+        setTabOrder(name_, cancel);
+    }
     setTabOrder(cancel, save_);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(save_, &QPushButton::clicked, this, &QDialog::accept);
@@ -96,6 +107,10 @@ ScheduleNameDialog::ScheduleNameDialog(QWidget *parent, bool rename, const QStri
 }
 
 QString ScheduleNameDialog::name() const { return name_->text(); }
+
+bool ScheduleNameDialog::pinArchitecture() const {
+    return pinArchitecture_ && pinArchitecture_->isChecked();
+}
 
 void ScheduleNameDialog::showError(const QString &text) { error_->setText(text); }
 

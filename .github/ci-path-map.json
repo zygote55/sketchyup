@@ -461,9 +461,10 @@
       ]
     },
     {
-      "why": "Scripts the fast tier runs: test wrappers, verifiers and generators.",
+      "why": "Fast-tier test wrappers, verifiers, generators and the compact Python client.",
       "paths": [
-        "scripts/**"
+        "scripts/**",
+        "python/**"
       ],
       "areas": [
         "build",

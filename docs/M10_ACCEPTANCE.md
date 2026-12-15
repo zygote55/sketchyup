@@ -347,3 +347,161 @@ SketchyUp 1.9.0 is a minor release of 1.8.0. It is one release with one record, 
 | Error codes | The codes are those of 1.8.0. A refused limit keeps its code and names the limit. The record gives the three refusal texts above from the installed 1.8.0-1 CLI, and one example from 1.9.0 |
 | Triage | The triage holds 35 open defects at the 1.9.0 preparation (0 release-blocking, 1 Major, 10 Minor and 24 Limitation). D-105 (Major) and D-108 (Minor) are fixed in code and close at the RC's GPU PC run; the record gives the count at the RC. The count at the RC was 33 (0 release-blocking, 0 Major, 9 Minor and 24 Limitation), not 35. The owner waived the GPU PC run that was to close D-105 and D-108, on 2026-11-10 ([G-1.9.0](verification/G-1.9.0.md)) |
 | Documentation | The release notes (their 1.9.0 section), the support matrix, the user guide, the changelog (its "1.9.0 — unreleased" heading set to the date at the tag), SCOPE, the roadmap entry "1.9.0 release" and ADR 0162's notes match the record |
+
+## Proposed 1.9.1 patch (A09)
+
+Complete [R120](PR_ROADMAP.md#r120), [R121](PR_ROADMAP.md#r121),
+[R122](PR_ROADMAP.md#r122) and [R123](PR_ROADMAP.md#r123) before freezing
+an A09 candidate. The patch keeps the existing API v1 schemas, transaction
+contract and native format (schema 35). The owner selected a separate patch
+on 2026-12-13. Keep 1.10 minor API and schema changes isolated from `main`
+until the patch branch is cut and frozen. Follow the
+[roadmap freeze policy](PR_ROADMAP.md#post-190-roadmap) and
+[ADR 0162](decisions/0162-release-versioning.md). Release approval remains
+open. If a candidate is named, record its commit, artifact
+hashes, merged-head and full-tier CI, package upgrade and format checks, and
+the A09 results and remaining limits in a separate verification record.
+
+### Pinned inputs and historical comparisons
+
+- Use the [shipped room recipe](../examples/room-recipe-v1.json), the
+  [schema-34 DEM fixture](../tests/fixtures/terrain-dem-v34.sketchyup) and
+  the audit's generated unused swatch in private temporary work, model and
+  outcome paths. Run the [offline replay](../scripts/verify-automation-audit.py)
+  with `python3 scripts/verify-automation-audit.py --cli /path/to/installed/sketchyup-cli --root .`
+  from the candidate checkout. Record the binary version and hash, normalized
+  results and actual wire sizes. The replay reports the preflight and filter
+  outcomes and discovery comparison. Use the checks below to judge them.
+- Use the exact first-line `tools/list` request from the
+  [1.9.0 audit](verification/R120-automation-audit.md#headless-mcp-discovery)
+  (ID 3, protocol `2026-07-28`, 171 bytes including LF). The historical
+  response was 242,040 bytes including LF, with 67 tools, 56 fallback
+  descriptions and zero output schemas. Use the pinned response digest to
+  identify the historical capture. At the candidate, measure the raw reply
+  before parsing, check the tool surface against the registry and account for
+  differences. The reported server version can change the raw digest, and
+  improved diagnostics can change error reply lengths. Record fallback and
+  output-schema counts as observations.
+- Keep [corpus v6](../tests/provider-release-corpus-v6.json) as the historical
+  evaluation control. For the candidate's offline checks, reproduce the
+  generated inputs twice with `provider_trial --describe`. The frozen
+  `resize` and `advanced` inputs retain the original first placement name.
+  At the same writer version, all input hashes must match. At a version bump,
+  confirm that only writer-related bytes changed before updating `inputSha256`
+  consistently across the v1–v6 manifests. Preserve prompts, limits, scoring
+  rules, instructions and assistant tool hashes. Exercise adoption and resize
+  on a copy of the [legacy room](../examples/m5-room-before.sketchyup) and
+  verify the original remains byte-identical.
+
+### Offline candidate walkthrough
+
+1. **CLI and shared transactions.** Create a fresh room. Use a recursive
+   entity search to find exactly one `Window A` and one `Window B` before
+   and after reload. Verify shared definition identity and slot metadata.
+   A shared member edit must propagate to both placements without changing
+   their names. An instance-only edit must preserve the sibling. Resolve the current
+   revision from the document and use body IDs as keys.
+   On the legacy copy, adopt and resize the placement named `Recipe window`
+   and verify it retains that name.
+2. **Preflight limits.** In `--script`, inspect the audit's four XYZ metre
+   points and verify the extents. Dry-run `document.purge_unused` and check
+   that it reports the unused swatch. Verify unchanged input bytes and
+   revision. Through `--session` and `--mcp`, record the preflight and terrain
+   filter results and verify that an unfiltered recursive query finds the
+   terrain. In 1.9.0 both preflights failed in edit staging
+   (`INVALID_OPERATION`) and `kind: "terrain"` was rejected
+   (`INVALID_REQUEST`). Check that refusals leave the draft untouched and
+   document the workarounds for any remaining limits pending
+   [R124](PR_ROADMAP.md#r124) and [R125](PR_ROADMAP.md#r125).
+3. **Bad edit and recovery.** For a 1400 m width, definition scope, numeric
+   body ID, unknown command and extra field, check that the existing v1
+   `INVALID_REQUEST` code and response shape are preserved. The messages
+   identify the command index, field path and relevant allowed values or
+   bounds without echoing arbitrary input. Also check that a missing nested
+   query target identifies its path. Each refusal leaves the draft untouched.
+   Correct each request on that same draft. In session and MCP, inspect a
+   staged 1.4 m instance resize while the live window stays at 1.2 m. Abort
+   one draft, then preview and commit a fresh one. Check a single revision
+   advance, `STALE_REVISION` for the old revision and the same receipt on
+   duplicate commit. Save and validate a separate copy, then reopen with the
+   same private outcomes. Check both window dimensions and replay the original
+   `requestId` and `payloadHash` for the same receipt. Verify the input
+   files remain byte-identical.
+4. **External MCP and client matrix.** Replay the published agent and CLI
+   guide examples against the clean installed candidate. Use local stdio,
+   `server/discover` and `tools/list` with per-request metadata, private
+   outcomes and the save/reconnect sequence. Check the synthetic controls
+   described by [ADR 0028](decisions/0028-local-mcp.md). Legacy `initialize`
+   returns `-32602`, `initialize` with current metadata returns `-32601` and
+   discovery advertises `2026-07-28`. The `headless` preset builds the core
+   only. Record real client versions, methods, protocol and outcomes with
+   isolated config and networking disabled. The
+   [early 1.9.0 matrix](verification/R123-client-handshakes.md) measured
+   discovery and listing for Claude Code 2.1.346 and Codex CLI 0.177.3.
+   Cursor was unavailable and untested. Mark any client unavailable for
+   candidate replay as untested and scope claims to the exchanges observed.
+5. **Registry and embedded assistant.** Run the roadmap's
+   [focused suites and schema check](PR_ROADMAP.md#post-190-roadmap) on a
+   test-enabled desktop build, including schema generation in `--check`
+   mode for CLI and app and `tool_reference_drift`. Verify the generated
+   public schemas against 1.9.0. Run `assistant_tool_surface` against
+   [the byte-pinned 1.9.0 fixture](../tests/assistant-tool-surface-baseline.json)
+   and run `provider_release_corpus` and `provider_release_score` offline.
+   These checks cover the embedded assistant independently of the external
+   MCP catalog and client handshakes. A09's offline checks require no live
+   provider. Any live evaluation requires fresh owner approval.
+
+## Proposed 1.10 file agent (A10 and A11)
+
+Use the file automation checkout. Record the exact build, CLI hash, operating
+system, client versions and [matched results](verification/R156-file-agent.md)
+for each candidate. The installed starting point is
+`share/doc/sketchyup/skills/sketchyup/SKILL.md`.
+
+1. From a fresh CLI-only install with no display or provider, run the
+   connection doctor against an existing model. Confirm Inspect exposes only
+   the five read tools. Try a nested edit, a foreign target and a mismatched
+   cursor. Verify the source and any prior outcome store stay byte-identical.
+2. Repeat the two-window workflow with the installed Python client, a new
+   outcomes directory and an explicit copy destination. Verify the original
+   file, the resized placement, its clear opening and the untouched sibling.
+   Drop a commit reply, reopen using the recorded identity, and confirm a
+   matching outcome and a single undo operation. Confirm that omission of the
+   output path removes the save grant.
+3. Run the frozen suite on both profiles and check all three repetitions.
+   Record discovery, lazy schema traffic, retries and timing separately. Verify
+   all six embedded assistant pins, offline corpus replay, desktop inspection,
+   full MCP examples and generated contract drift. Record any unavailable
+   host features. Obtain owner approval before a live evaluation.
+
+## Proposed 1.11 layout and clearance (F08)
+
+Use the separate layout checkout and follow the
+[manual and scripted checks](verification/F08-layout-clearance.md). Verify
+the cabinet gaps in a rotated frame and compare with the script using
+`layout.distribute`. Exercise pair highlighting at normal and double scale.
+An unsupported solid must remain indeterminate, and a failed clearance
+assertion must leave the prior draft intact. Recheck undo, selection, shared
+definitions, template bindings, schema drift and prior-reader compatibility.
+
+## 1.15.0 candidate
+
+The integration branch combines the file-agent, layout, preview, proposal and
+connected-plan milestones with F10. The separate A12 surface remains outside
+this candidate. Keep the previous release at 1.9.0 for package and reader
+comparisons. The general release-candidate freeze and evidence requirements
+above apply.
+
+1. Run the [F09](verification/F09-wall-plan.md) and
+   [F10](verification/F10-linked-plan.md) workflows. Require explicit review,
+   a single undoable change, exact native and agent agreement, and no mutation
+   from the impossible door edit. Check quantities, the associative dimension,
+   broken labels, PDF reconciliation, and X11 and Wayland at both scales.
+2. Verify the installed example and schema-36 script against the released
+   1.9.0 CLI. Require refusal with unchanged bytes for both new schemas.
+   Check that the old reader still opens the schema-35 control. Verify the
+   upgrade, rollback and migrations on the pinned and fresh systems.
+3. Record the main commit, full CI, package hashes, defect triage and supported
+   provider result at that commit. Corpus v6 keeps its tasks and tool surface.
+   Regenerate only the writer-dependent input hashes. A local development
+   run cannot substitute for the release record.

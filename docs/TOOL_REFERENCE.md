@@ -18,6 +18,7 @@ Use the [agent guide](AI_MODELING.md) for targeting and outcome reconciliation.
 | Name | Purpose | Required parameters |
 | --- | --- | --- |
 | `assert.measurement` | Require a final batch measurement to match | `body`, `space`, `metric`, `expected`, `tolerance`, `command` |
+| `assert.clearance` | Require final world-space clearance between solids | `bodies`, `minimumDistance`, `command` |
 | `reference_image.create` | Place a managed reference image | `name`, `asset`, `width`, `height`, `command` |
 | `reference_image.update` | Edit reference image properties | `body`, `command` |
 | `reference_image.calibrate` | Calibrate an image to a known world length | `body`, `first`, `second`, `knownLength`, `command` |
@@ -83,6 +84,16 @@ Use the [agent guide](AI_MODELING.md) for targeting and outcome reconciliation.
 | `assembly.room` | Create a room with hosted reusable window assemblies | `command` |
 | `assembly.room.adopt_hosted` | Adopt explicit authored room host relationships | `body`, `command` |
 | `assembly.window.resize` | Resize one authored window and its host opening | `body`, `width`, `scope`, `command` |
+| `wall.create` | Create a straight wall in the document wall graph | `start`, `end`, `thickness`, `command` |
+| `wall.move_node` | Move a point or tee node in the wall graph | `node`, `position`, `command` |
+| `wall.detach_end` | Detach a joined wall end to a free XY point | `wall`, `end`, `position`, `command` |
+| `wall.slide` | Slide a tee-to-tee wall along its left normal | `wall`, `distance`, `command` |
+| `wall.opening.set` | Bind or update a rectangular wall opening | `placement`, `wall`, `side`, `kind`, `station`, `sill`, `width`, `height`, `command` |
+| `wall.opening.detach` | Release a wall opening and keep its placement | `placement`, `command` |
+| `wall.opening.delete` | Remove a wall opening and its placement | `placement`, `command` |
+| `wall.rule.fixed` | Set a fixed opening offset along its host wall | `wall`, `placement`, `anchor`, `offset`, `command` |
+| `wall.rule.spacing` | Set equal clear gaps between ordered wall openings | `wall`, `members`, `startMargin`, `endMargin`, `command` |
+| `wall.rule.release` | Release a wall rule and keep its opening stations | `rule`, `command` |
 | `geometry.face` | Draw face | `loops`, `command` |
 | `geometry.insert_edges` | Insert planar edges and form faces | `body`, `origin`, `normal`, `edges`, `command` |
 | `geometry.rectangle` | Draw rectangle on plane | `body`, `origin`, `normal`, `xAxis`, `width`, `height`, `command` |
@@ -114,6 +125,8 @@ Use the [agent guide](AI_MODELING.md) for targeting and outcome reconciliation.
 | `geometry.transform_selection` | Transform selected geometry | `entities`, `matrix`, `command` |
 | `geometry.array_selection` | Linear or radial copy array | `entities`, `mode`, `count`, `command` |
 | `geometry.translate` | Move selection | `body`, `delta`, `command` |
+| `layout.align` | Align placement minima, centers or maxima to a fixed anchor | `placements`, `frame`, `axis`, `anchor`, `alignment`, `command` |
+| `layout.distribute` | Distribute equal gaps between two fixed placements | `placements`, `frame`, `axis`, `start`, `end`, `command` |
 | `geometry.erase_selection` | Delete selected entities | `entities`, `command` |
 | `group.selection` | Make group from selected entities | `entities`, `command` |
 | `component.selection` | Make component from selected entities | `entities`, `command` |
@@ -229,6 +242,7 @@ Use the [agent guide](AI_MODELING.md) for targeting and outcome reconciliation.
 | `component_parameters.values` |  | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 | `component_parameters.evaluate` |  | `definition`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 | `geometry.diagnose` |  | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
+| `geometry.clearance` |  | `bodies`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 | `measure.entity` |  | `target`, `space`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 | `measure.distance` |  | `space`, `start`, `end`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 | `measure.angle` |  | `space`, `origin`, `first`, `second`, `normal`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
@@ -237,6 +251,10 @@ Use the [agent guide](AI_MODELING.md) for targeting and outcome reconciliation.
 | `terrain.describe` |  | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 | `terrain.elevation_at` |  | `body`, `points`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 | `report.run` |  | `request`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
+| `terrain.inspect_source` |  | `data`, `format`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
+| `document.unused_records` |  | `apiVersion`, `documentId`, `expectedRevision`, `query` |
+| `document.inventory` |  | `kind`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
+| `entity.resolve_body` |  | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
 
 ## Transactions
 
@@ -263,77 +281,127 @@ Use the [agent guide](AI_MODELING.md) for targeting and outcome reconciliation.
 | `document.save` |  | `apiVersion`, `operation`, `documentId`, `expectedRevision` |
 | `report.schedule` |  | `apiVersion`, `operation`, `documentId`, `action` |
 
-## MCP tools
+## Full headless MCP tools
 
-| Name | Purpose | Required parameters |
+| Name | Purpose | Required parameters | Bindings | Effect |
+| --- | --- | --- | --- | --- |
+| `session.describe` | Identify the launched document and read its revision, dirty state and save availability. | `apiVersion`, `operation` | headless-mcp, headless-session, native-inspection-mcp | read |
+| `session.capabilities` | Read the v1 session operation, inspection and transaction catalogs and their limits. | `apiVersion`, `operation` | headless-mcp, headless-session | read |
+| `document.save` | Save the current revision to the launcher-bound native destination with its native backup. | `apiVersion`, `operation`, `documentId`, `expectedRevision` | headless-mcp, headless-session | save |
+| `report.schedule` | Describe, save, rename, update or delete report schedules scoped to this document in the user-level schedule store. describe without a name lists all schedules. | `apiVersion`, `operation`, `documentId`, `action` | headless-mcp, headless-session | schedule-store |
+| `document.describe` | Read model counts, display precision, style, solar settings and editor-state availability. Display units are document settings. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `solar.describe` | Read the configured sunlight settings, computed solar position and any disagreement with the site location. Uses the configured fixed UTC offset. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `reference_images.query` | Page the document's placed reference images and discover their body IDs. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `reference_image.describe` | Inspect a placed image's world corners, asset metadata and decoded pixel status. Corners in metres. Image coordinates originate at the top left. | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `texts.query` | Page placed text bodies and discover their body IDs. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `text.describe` | Read the content, dimensions and source metadata of a placed text body. Model dimensions are in metres. | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `annotations.query` | Page model annotations and optionally filter distance dimensions or text labels. Omitting kind lists both kinds. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `annotation.describe` | Resolve a model annotation's anchors and report their current attachment state. | `annotation`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `sections.query` | Page section planes in the document or in one specified hierarchy context. Omitting context searches all contexts. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `section.describe` | Read a section plane's definition and whether it is active in its context. | `section`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `sections.effective` | Page persisted active section planes affecting the specified body or root. Body 0 selects the root. Page size defaults to 50. Use nextCursor from the previous page. | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `saved_scenes.query` | Page saved scenes to discover IDs for visibility and camera queries. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `saved_scene.describe` | Read a saved scene's captured camera, visibility and section settings. | `scene`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `saved_scene.visibility` | Page body visibility under a saved scene's captured settings without recalling it. Page size defaults to 50. Use nextCursor from the previous page. | `scene`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `camera_path.describe` | Read the path's saved-scene keyframes, missing-camera flags, timing and frame count. Timing includes frames per second. | `path`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `render_preset.describe` | Read a saved render preset's output dimensions, samples, engine and other settings. Dimensions in pixels. | `preset`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `catalog.list` | Inspect entries and dependencies from exactly one inline catalog package or named user-library catalog. Use catalog.library to discover installed names. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | library-read |
+| `catalog.library` | Discover named catalogs in the user library and report unreadable entries and scan notices. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | library-read |
+| `catalog.export` | Package selected component definitions, materials or the model style as inline catalog bytes. Version defaults to 1.0.0, license to LicenseRef-Unspecified and style to false. | `name`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `presentation.describe` | Estimate camera-path frame count and output budget for named render presets and report Blender readiness. Video defaults to false. The installed Blender may be probed. | `path`, `presets`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | host-probe |
+| `style.export` | Return an inline style bundle with the current model style and its referenced stroke texture. | `name`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_sheets.query` | Page drawing sheet records to find sheet IDs and paper settings. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_sheet.describe` | Read sheet metadata and its drawing view records. Paper dimensions in millimetres. | `sheet`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_views.status` | Page evaluated drawing view states and optionally restrict the listing to one sheet. Omitting sheet searches all sheets. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_view.describe` | Evaluate a drawing view's status and report its projection mapping when available. Projection uses paper millimetres and model metres. | `view`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_items.query` | Page sheet drawing items with their owners and derived states. Omitting sheet searches all sheets. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_item.describe` | Read a drawing item's stored record and evaluate its attachment, text or measurement state. | `item`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_item.reattach_candidates` | Find possible replacement anchors for a drawing dimension or view-target label. Paper positions and distances in millimetres. | `item`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `drawing_sheets.export_preflight` | Evaluate the selected drawing sheets for blocking export findings and warnings. Defaults to all pages, 300 DPI and false for the three flags. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `selection.get` | Page desktop editor selection with its active context. Full headless calls return UNAVAILABLE_CONTEXT. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `entities.query` | Find model bodies using hierarchy, kind, visibility and name filters and return scoped references. Defaults to root, all kinds, direct children and exclusion of hidden bodies. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `entity.describe` | Read a scoped entity's owner, visibility, topology counts and affine transforms. Matrices are column-major 4 by 4. | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `entity.properties` | Page typed properties attached to the referenced body or topology entity. Page size defaults to 50. Use nextCursor from the previous page. | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `topology.query` | Page a body's vertices, edges, faces, guides or curves and return typed references. Coordinates use metres in the chosen local or world frame. Page size defaults to 50. Use nextCursor from the previous page. | `target`, `kind`, `space`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `topology.face_loop` | Page a face's ordered closed boundary loop by zero-based loop index. Coordinates use metres in the chosen frame. Page size defaults to 50. Use nextCursor from the previous page. | `target`, `loop`, `space`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `topology.curve_edges` | Page a curve's ordered member edge references. Page size defaults to 50. Use nextCursor from the previous page. | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `topology.incidence` | Page adjacent topology records for a vertex or edge reference. Page size defaults to 50. Use nextCursor from the previous page. | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `component.instances` | Page placements of one component definition and report the definition's glue settings. Page size defaults to 50. Use nextCursor from the previous page. | `definition`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `component_parameters.describe` | Read a component definition's parameter declarations, default values and drivers. | `definition`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `component_parameters.values` | Read a component placement's effective parameters, overrides and driver state. | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `component_parameters.evaluate` | Evaluate a component definition's parameter graph and optional typed expression with temporary overrides. | `definition`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `geometry.diagnose` | Inspect the referenced body's local geometry for solid status and bounded topology findings. Includes hidden geometry. Material volume is in cubic metres. | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `geometry.clearance` | Measure clearances between selected bodies and classify contact and overlap. World coordinates in metres, volumes in cubic metres. Page size defaults to 50. Use nextCursor from the previous page. | `bodies`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect | read |
+| `measure.entity` | Measure length, area, enclosed volume and bounds for a scoped entity. Outputs metres, square metres and cubic metres in the specified frame. | `target`, `space`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `measure.distance` | Calculate straight-line distance between two points in one coordinate frame. Coordinates and result in metres. Local space requires a body frame. | `space`, `start`, `end`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `measure.angle` | Calculate the signed angle between two rays around the supplied normal. Coordinates in metres; result in radians. Local space requires a body frame. | `space`, `origin`, `first`, `second`, `normal`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `site.describe` | Read whether a site origin is established, its CRS label and geographic provenance when available. Origin in metres. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `site.convert` | Translate points between model and site coordinates using the stored origin. Both frames use metres. The CRS label is informational. | `to`, `points`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `terrain.describe` | Read a terrain body's terrain tiles, source provenance, generation settings and mesh digests. Elevations in metres. | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `terrain.elevation_at` | Sample current terrain elevation at model XY positions and identify hit tile and face. XY and elevation in metres. Misses have null elevation. | `body`, `points`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `report.run` | Compute quantities with document filters. Defaults to counts, areas and volumes. Request architecture for rooms, walls and openings. Measurements use document display units and precision unless overridden. | `request`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect, native-inspection-mcp | read |
+| `terrain.inspect_source` | Decode inline terrain source bytes and preflight format, bounds and mesh generation without editing. Output coordinates in metres. The request is limited to 16 KiB including base64. | `data`, `format`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect | read |
+| `document.unused_records` | Page unreferenced definitions, materials and assets as a purge preflight. All three record classes are included by default. Page size defaults to 50. Use nextCursor from the previous page. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect | read |
+| `document.inventory` | Page one document-level record kind and return stable inventory references and names. Page size defaults to 50. Use nextCursor from the previous page. | `kind`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect | read |
+| `entity.resolve_body` | Resolve a body ID to a canonical entity reference including its complete context path. | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, transaction.inspect | read |
+| `snapshot.begin` | Retain an immutable copy-on-write view of the current revision for consistent inspection across live edits. TTL defaults to 60 seconds. The expiresInMs field uses milliseconds. | `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, native-inspection-mcp | ephemeral |
+| `snapshot.release` | Release a retained inspection snapshot to reclaim its slot and retained bytes. | `snapshotId`, `apiVersion`, `documentId`, `expectedRevision`, `query` | headless-mcp, headless-session, native-inspection-mcp | ephemeral |
+| `transaction.begin` | Create an empty private draft against the current live revision. TTL defaults to 60 seconds. Expiry is reported in milliseconds. | `expectedRevision`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | draft |
+| `transaction.apply` | Append commands to an unsealed draft at its current stage version. Reuse the operation ID with identical arguments to replay. Command coordinates use model metres unless a command specifies units. | `transactionId`, `expectedVersion`, `operationId`, `commands`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | draft |
+| `transaction.describe` | Read an existing draft's version, remaining lifetime and prepared result. May retire stale work. Expiry in milliseconds. | `transactionId`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | outcome-maintenance |
+| `transaction.inspect` | Run a bounded query against the proposed model. Use its proposed revision and draft-scoped references. Nested query units and defaults apply. | `transactionId`, `request`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | outcome-maintenance |
+| `transaction.diff` | Page direct record additions, updates and removals in the proposed model. Offset defaults to 0 and page size to 50. | `transactionId`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | outcome-maintenance |
+| `transaction.preview` | Seal the complete draft and issue the durable request ID and payload hash needed for publication. Expiry in milliseconds. | `transactionId`, `expectedVersion`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | durable-intent |
+| `transaction.abort` | Discard a private draft or cancel the pending durable request behind a sealed draft. | `transactionId`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | abort |
+| `transaction.commit` | Publish a sealed proposal using the exact durable request ID and payload hash. Preserve the pair when retrying. | `requestId`, `payloadHash`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | document-commit |
+| `transaction.cancel` | Cancel a pending durable request or return its existing outcome if already finished. | `requestId`, `payloadHash`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | abort |
+| `transaction.status` | Look up the original durable request and distinguish pending, committed, aborted and unknown outcomes. May retire stale work. | `requestId`, `payloadHash`, `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | outcome-maintenance |
+| `transaction.reconcile` | Reconcile the session's bound outcome store using durable evidence, then publish or retire a retained candidate if verified. | `apiVersion`, `documentId`, `operation` | headless-mcp, headless-session | reconciliation |
+
+Tool input examples use illustrative identities. Substitute the current document
+and the revision, entity references or transaction identities returned by prior calls.
+The binding column lists where an operation is available. The schemas here describe
+only the full headless MCP projection.
+
+Validate successful `structuredContent` with `outputSchema`. For `isError: true`,
+use `_meta["sketchyup.org/contract"].errorOutputSchema` from the tool definition.
+Invalid JSON-RPC parameters use the standard RPC error response.
+
+The full `tools/list` response fits on one page with at most 128 tools and
+512 KiB including JSON-RPC framing and the trailing LF.
+
+| Form | Binding | Route |
 | --- | --- | --- |
-| `session.describe` | session.describe: shared versioned SketchyUp operation | `apiVersion`, `operation` |
-| `session.capabilities` | session.capabilities: shared versioned SketchyUp operation | `apiVersion`, `operation` |
-| `document.save` | document.save: shared versioned SketchyUp operation | `apiVersion`, `operation`, `documentId`, `expectedRevision` |
-| `report.schedule` | report.schedule: shared versioned SketchyUp operation | `apiVersion`, `operation`, `documentId`, `action` |
-| `document.describe` | document.describe: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `solar.describe` | solar.describe: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `reference_images.query` | reference_images.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `reference_image.describe` | reference_image.describe: shared versioned SketchyUp operation | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `texts.query` | texts.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `text.describe` | text.describe: shared versioned SketchyUp operation | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `annotations.query` | annotations.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `annotation.describe` | annotation.describe: shared versioned SketchyUp operation | `annotation`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `sections.query` | sections.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `section.describe` | section.describe: shared versioned SketchyUp operation | `section`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `sections.effective` | sections.effective: shared versioned SketchyUp operation | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `saved_scenes.query` | saved_scenes.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `saved_scene.describe` | saved_scene.describe: shared versioned SketchyUp operation | `scene`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `saved_scene.visibility` | saved_scene.visibility: shared versioned SketchyUp operation | `scene`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `camera_path.describe` | camera_path.describe: shared versioned SketchyUp operation | `path`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `render_preset.describe` | render_preset.describe: shared versioned SketchyUp operation | `preset`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `catalog.list` | catalog.list: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `catalog.library` | catalog.library: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `catalog.export` | catalog.export: shared versioned SketchyUp operation | `name`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `presentation.describe` | presentation.describe: shared versioned SketchyUp operation | `path`, `presets`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `style.export` | style.export: shared versioned SketchyUp operation | `name`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_sheets.query` | drawing_sheets.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_sheet.describe` | drawing_sheet.describe: shared versioned SketchyUp operation | `sheet`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_views.status` | drawing_views.status: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_view.describe` | drawing_view.describe: shared versioned SketchyUp operation | `view`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_items.query` | drawing_items.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_item.describe` | drawing_item.describe: shared versioned SketchyUp operation | `item`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_item.reattach_candidates` | drawing_item.reattach_candidates: shared versioned SketchyUp operation | `item`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `drawing_sheets.export_preflight` | drawing_sheets.export_preflight: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `selection.get` | selection.get: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `entities.query` | entities.query: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `entity.describe` | entity.describe: shared versioned SketchyUp operation | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `entity.properties` | entity.properties: shared versioned SketchyUp operation | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `topology.query` | topology.query: shared versioned SketchyUp operation | `target`, `kind`, `space`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `topology.face_loop` | topology.face_loop: shared versioned SketchyUp operation | `target`, `loop`, `space`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `topology.curve_edges` | topology.curve_edges: shared versioned SketchyUp operation | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `topology.incidence` | topology.incidence: shared versioned SketchyUp operation | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `component.instances` | component.instances: shared versioned SketchyUp operation | `definition`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `component_parameters.describe` | component_parameters.describe: shared versioned SketchyUp operation | `definition`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `component_parameters.values` | component_parameters.values: shared versioned SketchyUp operation | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `component_parameters.evaluate` | component_parameters.evaluate: shared versioned SketchyUp operation | `definition`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `geometry.diagnose` | geometry.diagnose: shared versioned SketchyUp operation | `target`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `measure.entity` | measure.entity: shared versioned SketchyUp operation | `target`, `space`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `measure.distance` | measure.distance: shared versioned SketchyUp operation | `space`, `start`, `end`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `measure.angle` | measure.angle: shared versioned SketchyUp operation | `space`, `origin`, `first`, `second`, `normal`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `site.describe` | site.describe: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `site.convert` | site.convert: shared versioned SketchyUp operation | `to`, `points`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `terrain.describe` | terrain.describe: shared versioned SketchyUp operation | `body`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `terrain.elevation_at` | terrain.elevation_at: shared versioned SketchyUp operation | `body`, `points`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `report.run` | report.run: shared versioned SketchyUp operation | `request`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `snapshot.begin` | snapshot.begin: shared versioned SketchyUp operation | `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `snapshot.release` | snapshot.release: shared versioned SketchyUp operation | `snapshotId`, `apiVersion`, `documentId`, `expectedRevision`, `query` |
-| `transaction.begin` | Create an empty private draft at the current revision | `expectedRevision`, `apiVersion`, `documentId`, `operation` |
-| `transaction.apply` | Append validated commands once to an unsealed draft | `transactionId`, `expectedVersion`, `operationId`, `commands`, `apiVersion`, `documentId`, `operation` |
-| `transaction.describe` | Read draft version, lifetime and prepared result | `transactionId`, `apiVersion`, `documentId`, `operation` |
-| `transaction.inspect` | Run a bounded read against the private proposed model | `transactionId`, `request`, `apiVersion`, `documentId`, `operation` |
-| `transaction.diff` | Page direct changed records in the private proposed model | `transactionId`, `apiVersion`, `documentId`, `operation` |
-| `transaction.preview` | Seal a complete draft and issue an immutable durable commit identity | `transactionId`, `expectedVersion`, `apiVersion`, `documentId`, `operation` |
-| `transaction.abort` | Discard an uncommitted volatile draft or cancel its sealed request | `transactionId`, `apiVersion`, `documentId`, `operation` |
-| `transaction.commit` | Publish the sealed request once after confirmed durability | `requestId`, `payloadHash`, `apiVersion`, `documentId`, `operation` |
-| `transaction.cancel` | Cancel pending work or return its original committed outcome | `requestId`, `payloadHash`, `apiVersion`, `documentId`, `operation` |
-| `transaction.status` | Resolve pending, committed, aborted or unknown durable outcome | `requestId`, `payloadHash`, `apiVersion`, `documentId`, `operation` |
-| `transaction.reconcile` | Resolve uncertain publication from verified durable evidence | `apiVersion`, `documentId`, `operation` |
+| terrain.inspect_source command | script-only | Call terrain.inspect_source as a query |
+| document.purge_unused with dryRun true as the only effect | non-stageable | Call document.unused_records for read-only preflight |
+| document.purge_unused with no records removed as the only effect | non-stageable | Call document.unused_records for read-only preflight |
+| drawing sheet commands mixed with model commands in one batch | non-stageable | Use separate batches and drafts for drawing sheet operations and model operations |
+| document.purge_unused inside component.edit or component.edit_instance | document-scope-only | Place document.purge_unused at the document batch level |
+| snapshot.begin and snapshot.release inside transaction.inspect | live-session-only | Call the snapshot operation directly on the live session |
+| legacy document.describe query without apiVersion | script-only | Call document.describe with v1 document and revision guards, then page entities.query |
+| entity.inspect | script-only | Call entity.describe and measure.entity |
+| tags.describe | script-only | Call document.inventory with kind tag |
+| materials.describe | script-only | Call document.inventory with kind material |
+| material.sample | script-only | Use entity.describe for scoped face material IDs |
+| assets.describe | script-only | Use document.describe for asset counts |
+| component.inspect | script-only | Call component.instances and component_parameters.describe |
+| geometry.inspect | script-only | Call topology.query with a scoped body reference |
+| geometry.infer | script-only | Use a local script with an explicit inference camera |
+| geometry.measure_distance | script-only | Call measure.distance with an explicit space |
+| geometry.measure_angle | script-only | Call measure.angle with an explicit space |
+| geometry.preview | script-only | Use transaction.begin, transaction.apply and transaction.inspect |
+| commands.describe | script-only | Read transaction.apply inputSchema with tools/list |
+| capabilities | script-only | Call session.capabilities or tools/list |
+| history.describe and history.navigate | script-only | Use the local script history operations |
+
+## Process example preconditions
+
+Each advertised tool has a positive process test or a precondition recorded below.
+
+| Tool | Unmet process fixture precondition |
+| --- | --- |
+| `drawing_sheets.export_preflight` | Requires a graphical font worker, which the headless stdio process does not provide. |
+| `selection.get` | Requires active desktop editor state, which the headless binding never supplies. |
 
 ## Versioned discovery
 

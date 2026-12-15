@@ -205,13 +205,7 @@ int main(int argc, char **argv) {
                 if (body->name == "Site study" && !body->parent)
                     first = id;
             check(first != 0, "Synthetic site fixture has its authored root");
-        } else if (trial == "advanced") {
-            const auto made = batch(fixture, {QJsonObject{{"command", "assembly.room"}}});
-            room =
-                made["recipeOperations"].toArray()[0].toObject()["room"].toString().toULongLong();
-            batch(fixture, {QJsonObject{{"command", "assembly.room.adopt_hosted"},
-                                        {"body", QString::number(room)}}});
-        } else if (trial == "resize") {
+        } else if (trial == "resize" || trial == "advanced") {
             const auto recipe = batch(fixture, {QJsonObject{{"command", "assembly.room"}}})
                                     .value("recipeOperations")
                                     .toArray()[0]
@@ -221,14 +215,19 @@ int main(int argc, char **argv) {
             const auto windows = recipe.value("windows").toArray();
             first = windows[0].toObject().value("body").toString().toULongLong();
             second = windows[1].toObject().value("body").toString().toULongLong();
-            for (const auto &[id, body] : fixture.bodies())
-                if (body->parent == first) {
-                    const auto role = std::get<std::string>(body->properties.at("recipe.role"));
-                    if (role == "frame")
-                        frame = id;
-                    if (role == "glass")
-                        glass = id;
-                }
+            if (trial == "advanced") {
+                batch(fixture, {QJsonObject{{"command", "assembly.room.adopt_hosted"},
+                                            {"body", QString::number(room)}}});
+            } else {
+                for (const auto &[id, body] : fixture.bodies())
+                    if (body->parent == first) {
+                        const auto role = std::get<std::string>(body->properties.at("recipe.role"));
+                        if (role == "frame")
+                            frame = id;
+                        if (role == "glass")
+                            glass = id;
+                    }
+            }
         } else if (trial != "room") {
             first = fixture.addFace({{{0, 0, 0}, {2, 0, 0}, {2, 3, 0}, {0, 3, 0}}},
                                     trial == "metadata" ? metadataName.toStdString() : "Face");
@@ -239,6 +238,23 @@ int main(int argc, char **argv) {
         // Fixed identities make corpus inputs byte-comparable across repeated runs.
         auto canonical = QJsonDocument::fromJson(encodeDocument(fixture)).object();
         canonical["documentId"] = QString("%1").arg(trials.indexOf(trial) + 1, 32, 16, QChar('0'));
+        // These frozen inputs predate independent window names. Restore the first recipe
+        // placement's historical name in the fixture bytes without adding a model edit.
+        if (trial == "resize" || trial == "advanced") {
+            auto bodies = canonical["bodies"].toArray();
+            bool restored = false;
+            for (auto i = 0; i < bodies.size(); ++i) {
+                auto body = bodies[i].toObject();
+                if (body["id"] == QString::number(first)) {
+                    body["name"] = "Recipe window";
+                    bodies[i] = body;
+                    restored = true;
+                    break;
+                }
+            }
+            check(restored, "Frozen room fixture contains its first window placement");
+            canonical["bodies"] = bodies;
+        }
         fixture = decodeDocument(QJsonDocument(canonical).toJson(QJsonDocument::Compact));
         const auto input = files.path() + "/input.sketchyup";
         const auto output = files.path() + "/output.sketchyup";

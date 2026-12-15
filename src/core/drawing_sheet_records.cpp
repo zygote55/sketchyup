@@ -147,6 +147,6 @@ bool isDrawingSheetOnlyEdit(const Edit &edit) {
            edit.scenes.empty() && edit.sections.empty() && edit.annotations.empty() &&
            edit.cameraPaths.empty() && edit.renderPresets.empty() &&
            !edit.displayUnits && !edit.displayPrecision && !edit.hosted && !edit.style &&
-           !edit.activeSections && !edit.solar && !edit.site;
+           !edit.activeSections && !edit.solar && !edit.site && !edit.wallGraph;
 }
 } // namespace sketchy

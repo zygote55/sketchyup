@@ -1,5 +1,7 @@
 #include "automation/transactions.hpp"
 #include "automation/inspection_validation.hpp"
+#include "automation/compact_preparation.hpp"
+#include "automation/session.hpp"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QUuid>
@@ -17,6 +19,18 @@ QString digest(const QJsonObject &object) {
         QCryptographicHash::hash(QJsonDocument(object).toJson(QJsonDocument::Compact),
                                  QCryptographicHash::Sha256)
             .toHex());
+}
+void rejectReadOnlyCommands(const QJsonArray &commands) {
+    for (const auto &value : commands) {
+        const auto command = value.toObject();
+        const auto name = command["command"].toString();
+        if (name == "terrain.inspect_source")
+            fail("INVALID_OPERATION", "Call terrain.inspect_source as a read-only query");
+        if (name == "document.purge_unused" && command["dryRun"] == true)
+            fail("INVALID_OPERATION", "Call document.unused_records for read-only preflight");
+        if (name == "component.edit" || name == "component.edit_instance")
+            rejectReadOnlyCommands(command["commands"].toArray());
+    }
 }
 } // namespace
 TransactionDispatcher::TransactionDispatcher(TransactionCoordinator &actor)
@@ -43,6 +57,12 @@ void TransactionDispatcher::clear() {
 }
 size_t TransactionDispatcher::charge(const Draft &draft) const {
     size_t total = sizeof(Draft) + 2048;
+    // Compact keeps a bounded symbolic transcript, target provenance (including
+    // up to 128 ancestors per occurrence), and replay digests alongside this
+    // engine draft. Reserve the whole allowance through seal and retire it
+    // together with the engine stage. Input is capped at 64 KiB and 100 steps.
+    if (draft.compact)
+        total += 4 * 1024 * 1024;
     if (draft.stage)
         total += draft.stage->retainedBytes(actor_.document());
     total +=
@@ -63,7 +83,10 @@ void TransactionDispatcher::retire(const QString &id) {
     const auto i = drafts_.find(id);
     if (i == drafts_.end())
         return;
-    if (!i->second.sealed.isEmpty()) {
+    // Losing a compact handle (including EOF) is not a cancellation. Keep
+    // the durable binding for identity-scoped commit/discard/reconciliation.
+    // On restart the coordinator retires lost staging as STAGING_UNAVAILABLE.
+    if (!i->second.compact && !i->second.sealed.isEmpty()) {
         const auto requestId = i->second.sealed["requestId"].toString();
         const auto hash = i->second.sealed["payloadHash"].toString();
         // Preserve the authoritative stale/expired reason before cleanup.
@@ -107,10 +130,12 @@ int TransactionDispatcher::remainingSeconds(const Draft &draft) const {
 }
 QJsonObject TransactionDispatcher::describe(const QString &id, const Draft &draft) const {
     QJsonObject result;
-    if (!draft.sealed.isEmpty())
-        result = actor_.preview(draft.sealed["requestId"].toString(),
-                                draft.sealed["payloadHash"].toString());
-    else if (draft.stage)
+    if (!draft.sealed.isEmpty()) {
+        const auto requestId = draft.sealed["requestId"].toString();
+        const auto hash = draft.sealed["payloadHash"].toString();
+        result = draft.compact ? actor_.previewCompact(requestId, hash)
+                               : actor_.preview(requestId, hash);
+    } else if (draft.stage)
         result = draft.stage->describe(actor_.document(), draft.stageId);
     result.remove("stageId");
     result["transactionId"] = id;
@@ -127,7 +152,71 @@ QJsonObject TransactionDispatcher::describe(const QString &id, const Draft &draf
     }
     return result;
 }
-QJsonObject TransactionDispatcher::execute(const QJsonObject &request) {
+void TransactionDispatcher::releaseCompact(const QString &requestId) {
+    if (!requestId.isEmpty())
+        std::erase_if(drafts_, [&](const auto &item) {
+            return item.second.sealed["requestId"] == requestId;
+        });
+}
+const Document &TransactionDispatcher::compactSnapshot(const QString &id, int expectedVersion) const {
+    const auto &doc = actor_.document();
+    if (actor_.uncertain())
+        fail("OUTCOME_UNKNOWN", "Reconcile the uncertain publication before inspecting a draft");
+    if (active_)
+        fail("REENTRANT_TRANSACTION", "Transaction dispatch cannot reenter itself");
+    const auto found = drafts_.find(id);
+    if (found == drafts_.end())
+        fail("TRANSACTION_UNAVAILABLE", "Transaction draft is unavailable");
+    const auto &draft = found->second;
+    if (now_() >= draft.expires)
+        fail("TRANSACTION_EXPIRED", "Transaction draft lifetime expired");
+    if (doc.revision() != draft.revision || !doc.isCurrentSnapshot(draft.base))
+        fail("STALE_REVISION", "Document changed after the draft began");
+    if (draft.version != expectedVersion)
+        fail("STALE_STAGE_VERSION", "Use the current draft version");
+    if (draft.version == 0)
+        return doc;
+    if (!draft.compact)
+        fail("TRANSACTION_UNAVAILABLE", "Transaction draft is unavailable");
+    if (!draft.sealed.isEmpty())
+        return actor_.compactSnapshot(draft.sealed["requestId"].toString(),
+                                      draft.sealed["payloadHash"].toString());
+    return draft.stage->snapshot(doc, draft.stageId);
+}
+const Document &AutomationSession::compactSnapshot(const QString &id, int expectedVersion) const {
+    (void)actor_->document();
+    if (closed_)
+        fail("SESSION_CLOSED", "Session has closed");
+    if (active_)
+        fail("REENTRANT_TRANSACTION", "Session cannot reenter itself");
+    return transactions_->compactSnapshot(id, expectedVersion);
+}
+QJsonObject AutomationSession::applyCompact(const QJsonObject &request, const CompactStepBatch &steps,
+                                            const CompactTargetResolver &resolve) {
+    (void)actor_->document();
+    if (closed_)
+        fail("SESSION_CLOSED", "Session has closed");
+    if (active_)
+        fail("REENTRANT_TRANSACTION", "Session cannot reenter itself");
+    if (saveUnknown_)
+        fail("SAVE_OUTCOME_UNKNOWN", "Inspect the save destination before continuing");
+    if (request["operation"] != "transaction.apply" || request.contains("commands") ||
+        steps.incomingOffset < 0 || steps.incomingOffset >= steps.steps.size() || !resolve)
+        fail("INVALID_REQUEST", "A compact append requires validated incoming steps");
+    struct Guard {
+        bool &active;
+        ~Guard() { active = false; }
+    } guard{active_};
+    active_ = true;
+    CompactPreparation compact{steps, resolve, {}};
+    return transactions_->dispatch(request, InspectionSurface::External, &compact);
+}
+QJsonObject TransactionDispatcher::execute(const QJsonObject &request,
+                                           InspectionSurface surface) {
+    return dispatch(request, surface, nullptr);
+}
+QJsonObject TransactionDispatcher::dispatch(const QJsonObject &request,
+                                            InspectionSurface surface, CompactPreparation *compact) {
     // Validate owner before touching dispatcher state, even for malformed requests.
     (void)actor_.document();
     if (active_)
@@ -142,17 +231,30 @@ QJsonObject TransactionDispatcher::execute(const QJsonObject &request) {
     if (request["apiVersion"] != 1)
         fail("UNSUPPORTED_VERSION", "Transactions require API version 1");
     QJsonObject spec;
-    for (const auto &entry : transactionCatalog(limits_.maximumTtlSeconds))
+    for (const auto &entry : transactionCatalog(limits_.maximumTtlSeconds, surface))
         if (entry.toObject()["name"] == request["operation"]) {
             spec = entry.toObject();
             break;
         }
     if (spec.isEmpty())
         fail("UNSUPPORTED_CAPABILITY", "Unknown transaction operation");
-    inspection_detail::validateParameters(request, spec["parameters"].toObject());
+    const auto operation = request["operation"].toString();
+    // Give read-only commands the same guidance whether or not the edit schema lists them.
+    if (surface == InspectionSurface::External && operation == "transaction.apply")
+        rejectReadOnlyCommands(request["commands"].toArray());
+    auto parameters = spec["parameters"].toObject();
+    if (compact) {
+        // The typed adapter supplies a cumulative step batch out of band.
+        // Keep the same transaction ID, operation ID, scope and version checks.
+        QJsonArray required;
+        for (const auto &key : parameters["required"].toArray())
+            if (key != "commands")
+                required.append(key);
+        parameters["required"] = required;
+    }
+    inspection_detail::validateParameters(request, parameters);
     if (request["documentId"].toString().toStdString() != actor_.document().identity())
         fail("WRONG_DOCUMENT", "Transaction request targets another document");
-    const auto operation = request["operation"].toString();
     if (actor_.uncertain() && operation != "transaction.status" &&
         operation != "transaction.reconcile")
         fail("OUTCOME_UNKNOWN", "Reconcile uncertain publication before dependent operations");
@@ -160,7 +262,7 @@ QJsonObject TransactionDispatcher::execute(const QJsonObject &request) {
     try {
         if (!actor_.uncertain())
             prune(request["transactionId"].toString());
-        result = run(request);
+        result = run(request, surface, compact);
     } catch (const OutcomeStoreError &error) {
         throw InspectionError(error.code(), error.what());
     } catch (const InspectionError &) {
@@ -177,7 +279,8 @@ QJsonObject TransactionDispatcher::execute(const QJsonObject &request) {
         fail("LIMIT_EXCEEDED", "Transaction response exceeds its bounded envelope");
     return result;
 }
-QJsonObject TransactionDispatcher::run(const QJsonObject &request) {
+QJsonObject TransactionDispatcher::run(const QJsonObject &request, InspectionSurface surface,
+                                       CompactPreparation *compact) {
     const auto operation = request["operation"].toString();
     const auto &doc = actor_.document();
     if (operation == "transaction.begin") {
@@ -238,8 +341,9 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request) {
     }
     if (operation == "transaction.apply") {
         const auto operationId = request["operationId"].toString();
-        const auto hash = digest(
-            {{"expectedVersion", request["expectedVersion"]}, {"commands", request["commands"]}});
+        const auto hash = digest({{"expectedVersion", request["expectedVersion"]},
+                                  {"commands", compact ? QJsonValue(compact->batch.steps)
+                                                       : request.value("commands")}});
         if (draft.applied.contains(operationId)) {
             const auto &previous = draft.applied.at(operationId);
             if (previous.hash != hash)
@@ -254,11 +358,21 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request) {
             fail("SEALED_TRANSACTION", "Start a new draft to change a sealed payload");
         if (request["expectedVersion"].toInt() != draft.version)
             fail("STALE_STAGE_VERSION", "Inspect the latest draft version before appending");
+        if (draft.version && draft.compact != bool(compact))
+            fail("INVALID_REQUEST", "Cannot change draft bindings");
         auto commands = draft.commands;
-        for (const auto &command : request["commands"].toArray())
-            commands.append(command);
+        if (compact) {
+            if (compact->batch.incomingOffset != commands.size())
+                fail("STALE_STAGE_VERSION", "Accepted steps do not match this draft");
+            commands = compact->batch.steps;
+        } else {
+            for (const auto &command : request["commands"].toArray())
+                commands.append(command);
+        }
         if (commands.size() > 100)
             fail("LIMIT_EXCEEDED", "A transaction accepts at most 100 cumulative commands");
+        if (surface == InspectionSurface::External)
+            rejectReadOnlyCommands(draft.commands);
         const QJsonObject batch{{"apiVersion", 1},
                                 {"documentId", request["documentId"]},
                                 {"expectedRevision", QString::number(draft.revision)},
@@ -276,8 +390,15 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request) {
             std::chrono::duration_cast<std::chrono::milliseconds>(draft.expires - now_()).count();
         const auto ttl =
             std::clamp<int64_t>((milliseconds + 999) / 1000, 1, limits_.maximumTtlSeconds);
-        auto reply = candidate->prepare(doc, batch, int(ttl));
+        auto reply = candidate->prepare(doc, batch, int(ttl), surface, compact);
+        if (compact) {
+            commands = compact->resolved;
+            for (qsizetype i = 0; i < draft.commands.size(); ++i)
+                if (commands.at(i) != draft.commands.at(i))
+                    fail("INVALID_STEP_REFERENCE", "Retained command resolution changed");
+        }
         Draft next;
+        next.compact = compact != nullptr;
         next.base = draft.base;
         next.revision = draft.revision;
         next.version = draft.version + 1;
@@ -307,16 +428,18 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request) {
             return describe(id, draft);
         if (!draft.stage)
             fail("EMPTY_TRANSACTION", "Apply at least one command before preview");
-        const QJsonObject batch{{"apiVersion", 1},
-                                {"documentId", request["documentId"]},
-                                {"expectedRevision", QString::number(draft.revision)},
-                                {"commands", draft.commands},
-                                {"history", draft.history}};
         // A long modeling draft gets a fresh, bounded review window when sealed.
         // Durable outcomes retain their existing five-minute lease and file format.
         const auto reviewSeconds = std::min(300, remainingSeconds(draft));
         const auto reviewDeadline = now_() + std::chrono::seconds(reviewSeconds);
-        auto prepared = actor_.prepare(batch, reviewSeconds);
+        auto prepared = draft.compact
+                            ? actor_.sealCompact(*draft.stage, draft.stageId, reviewSeconds)
+                            : actor_.prepare({{"apiVersion", 1},
+                                              {"documentId", request["documentId"]},
+                                              {"expectedRevision", QString::number(draft.revision)},
+                                              {"commands", draft.commands},
+                                              {"history", draft.history}},
+                                             reviewSeconds);
         const auto requestId = prepared["requestId"].toString(),
                    hash = prepared["payloadHash"].toString();
         const auto oldCharge = draft.stage->retainedBytes(doc);
@@ -337,17 +460,19 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request) {
     }
     if (!draft.stage && draft.sealed.isEmpty())
         fail("EMPTY_TRANSACTION", "Apply commands before inspecting the proposed model");
+    const auto cursorScope = id + ':' + QString::number(draft.version);
     QJsonObject result;
     if (!draft.sealed.isEmpty()) {
         const auto r = draft.sealed["requestId"].toString(),
                    h = draft.sealed["payloadHash"].toString();
         result = operation == "transaction.inspect"
-                     ? actor_.inspect(r, h, request["request"].toObject())
+                     ? actor_.inspect(r, h, request["request"].toObject(), surface, cursorScope)
                      : actor_.diff(r, h, size_t(request["offset"].toInt(0)),
                                    size_t(request["limit"].toInt(50)));
     } else
         result = operation == "transaction.inspect"
-                     ? draft.stage->inspect(doc, draft.stageId, request["request"].toObject())
+                     ? draft.stage->inspect(doc, draft.stageId, request["request"].toObject(),
+                                            surface, cursorScope)
                      : draft.stage->changes(doc, draft.stageId, size_t(request["offset"].toInt(0)),
                                             size_t(request["limit"].toInt(50)));
     if (now_() >= draft.expires)

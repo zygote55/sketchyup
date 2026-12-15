@@ -4,6 +4,7 @@
 #include <QNetworkAccessManager>
 #include <QWidget>
 namespace sketchy {
+class NativeProposalService;
 class AssistantPanel : public QWidget {
     Q_OBJECT
   public:
@@ -11,6 +12,7 @@ class AssistantPanel : public QWidget {
         QString outcomeRoot, credentialExecutable;
         QNetworkAccessManager *network{};
         TransactionCoordinator::Options transactions{nativeAssistantTransactionOptions()};
+        std::function<bool()> busy;
     };
     AssistantPanel(Document &document, Viewport &viewport, HostServices services,
                    QWidget *parent = nullptr);
@@ -18,8 +20,11 @@ class AssistantPanel : public QWidget {
     void showSetup();
     void focusComposer();
     void refresh();
+    void refreshProposalReview();
     bool uncertain() const;
+    bool retireForClose();
     void closeSession();
+    NativeProposalService &proposalService();
     void submit(const QString &prompt);
     void apply();
     void stop();
@@ -29,6 +34,7 @@ class AssistantPanel : public QWidget {
     void modelChanged();
     void fenceChanged(bool uncertain);
     void focusViewport();
+    void externalReviewChanged(bool available);
 
   private:
     struct Impl;

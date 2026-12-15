@@ -1,6 +1,7 @@
 #include "automation/assistant.hpp"
 #include "automation/commands.hpp"
 #include "automation/inspection_validation.hpp"
+#include "automation/measurement_assertions.hpp"
 #include <QJsonDocument>
 #include <QUuid>
 #include <algorithm>
@@ -74,30 +75,58 @@ bool assistantVisible(const QString &name) {
            !name.startsWith(QStringLiteral("camera_path.")) &&
            !name.startsWith(QStringLiteral("render_preset.")) &&
            !name.startsWith(QStringLiteral("presentation.")) &&
+           !name.startsWith(QStringLiteral("layout.")) && name != clearanceInspectionQuery &&
+           name != clearanceAssertionCommand &&
            // R100.c (ADR 0174 section 7): the assistant gets no catalog tools.
            !name.startsWith(QStringLiteral("catalog.")) &&
-           !name.startsWith(QStringLiteral("report."));
+           !name.startsWith(QStringLiteral("report.")) &&
+           !name.startsWith(QStringLiteral("wall."));
 }
 // R096.c: what the assistant reads of a query result. terrain.describe keeps the shape R095.g
 // measured: its `currentSources` (R096.c; up to 200 entries naming source ids no assistant tool
 // takes), `pads` (R096.d) and `paintRegions` (R096.e) are dropped here, while MCP and sessions keep it. A nested inspection of a draft
 // (transaction.inspect {request}) is filtered the same way, wherever its envelope carries it.
 QJsonObject assistantResult(const QJsonObject &request, QJsonObject result) {
-    const auto nested = request.value("request").toObject();
-    if (request.value("query") != QStringLiteral("terrain.describe") &&
-        nested.value("query") != QStringLiteral("terrain.describe"))
+    const auto query = request.value("query").toString(
+        request.value("request").toObject().value("query").toString());
+    const bool terrain = query == "terrain.describe";
+    const bool selection = query == "selection.get";
+    if (!terrain && !selection && query != "document.describe" && query != "entities.query" &&
+        query != "entity.describe" && query != "component.instances")
         return result;
-    const auto strip = [](QJsonObject envelope) {
+    // The assistant has no wall tools. Keep the ordinary geometry summaries,
+    // without exposing graph bindings or filling context with room boundaries.
+    const auto strip = [&](QJsonObject envelope) {
+        if (!envelope.value("data").isObject())
+            return envelope;
         auto data = envelope.value("data").toObject();
-        // R096.d: `pads` (stamp entries, elevations and extents) is left out the same way;
-        // R096.e: and `paintRegions` (draped region paint, materials and extents).
-        if (data.contains("currentSources") || data.contains("pads") ||
-            data.contains("paintRegions")) {
+        if (terrain) {
             data.remove("currentSources");
             data.remove("pads");
             data.remove("paintRegions");
-            envelope["data"] = data;
+        } else {
+            data.remove("wallGraph");
+            data.remove("wall");
+            data.remove("wallOpening");
+            if (data.value("items").isArray()) {
+                auto items = data.value("items").toArray();
+                for (qsizetype i = 0; i < items.size(); ++i) {
+                    auto item = items.at(i).toObject();
+                    auto owner = selection ? item.value("owner").toObject() : item;
+                    if (!owner.contains("wall") && !owner.contains("wallOpening"))
+                        continue;
+                    owner.remove("wall");
+                    owner.remove("wallOpening");
+                    if (selection)
+                        item["owner"] = owner;
+                    else
+                        item = owner;
+                    items[i] = item;
+                }
+                data["items"] = items;
+            }
         }
+        envelope["data"] = data;
         return envelope;
     };
     result = strip(result);
@@ -330,10 +359,13 @@ struct AssistantTask::Guard {
 };
 AssistantTask::AssistantTask(AutomationSession &session, Options options, Now now)
     : AssistantTask(
-          AssistantBackend{[&](const QJsonObject &request) { return session.execute(request); },
+          AssistantBackend{[&](const QJsonObject &request) {
+                               return session.dispatch(request, InspectionSurface::Shared);
+                           },
                            [&] {
-                               return session.execute(
-                                   {{"apiVersion", 1}, {"operation", "session.describe"}});
+                               return session.dispatch(
+                                   {{"apiVersion", 1}, {"operation", "session.describe"}},
+                                   InspectionSurface::Shared);
                            }},
           std::move(options), std::move(now)) {}
 AssistantTask::AssistantTask(AssistantBackend backend, Options options, Now now)
@@ -370,20 +402,24 @@ AssistantTask::AssistantTask(AssistantBackend backend, Options options, Now now)
         fail("OUTCOME_UNKNOWN", "Assistant requires a known bound document state");
     deadline_ = now_() + std::chrono::seconds(limit.seconds);
     context_ = {{"session", state}, {"classification", "untrusted model data"}};
-    QJsonArray selected;
+    static const auto inspection = inspectionCatalog(InspectionSurface::Shared);
     for (const auto &value : options_.context) {
         if (!value.isObject())
             fail("INVALID_REQUEST", "Context must contain inspection objects");
         const auto request = value.toObject();
-        bool found{};
-        for (const auto &entry : inspectionCatalog())
-            if (entry.toObject()["name"] == request["query"])
-                found = true;
-        if (!found || request.contains("operation") || request["documentId"] != documentId_ ||
-            request["expectedRevision"] != revision_)
+        const auto spec = std::find_if(inspection.begin(), inspection.end(), [&](const auto &entry) {
+            return entry.toObject()["name"] == request["query"];
+        });
+        if (spec == inspection.end() || request["query"] == clearanceInspectionQuery || request.contains("operation") ||
+            request["documentId"] != documentId_ || request["expectedRevision"] != revision_)
             fail("INVALID_REQUEST", "Context must inspect the bound document revision");
         if (size(request) > inspectionRequestBytes)
             fail("LIMIT_EXCEEDED", "Context query exceeds inspection bound");
+        inspection_detail::validateParameters(request, spec->toObject()["parameters"].toObject());
+    }
+    QJsonArray selected;
+    for (const auto &value : options_.context) {
+        const auto request = value.toObject();
         selected.append(QJsonObject{{"request", request},
                                     {"result", assistantResult(request, backend_.call(request))}});
         if (size(selected) > limit.contextBytes)

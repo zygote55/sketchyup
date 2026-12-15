@@ -48,6 +48,7 @@ Window::~Window() {
         components->detach();
     // The sidebar's callbacks must not run while the widgets below are torn down (R094.a).
     detachSidebar();
+    mcpService_.reset();
     delete assistant_;
     delete render_;
     delete recovery_;

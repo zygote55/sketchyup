@@ -12,7 +12,7 @@ if [[ ${SKETCHYUP_PACKAGE_WITHOUT_IFC:-} == 1 ]]; then
   pkgname=('sketchyup')
 fi
 # pkgver must equal CMakeLists.txt project(VERSION); scripts/release-version.sh checks it.
-pkgver=1.9.0
+pkgver=1.15.0
 pkgrel=1
 arch=('x86_64')
 url='https://github.com/zygote55/sketchyup'
@@ -21,7 +21,7 @@ license=('MIT' 'BSL-1.0' 'Apache-2.0' 'MPL-2.0' 'BSD-3-Clause' 'LGPL-3.0-or-late
 # CMake configures Python-based recipe/reference checks when BUILD_TESTING is on. boost, eigen,
 # opencascade and patchelf build IfcOpenShell (third_party/ifcopenshell) and copy the OpenCASCADE
 # libraries its kernel needs; opencascade pulls vtk, tcl and tk into the build environment only.
-makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'python' 'boost' 'eigen' 'opencascade' 'patchelf')
+makedepends=('ttf-dejavu' 'cmake' 'ninja' 'gcc' 'pkgconf' 'python' 'boost' 'eigen' 'opencascade' 'patchelf')
 # makepkg's default LTO re-optimizes the static core for each of ~200 linked
 # executables, turning a 15-minute build into hours. No debug split package ships.
 options=('!lto' '!debug')
@@ -46,7 +46,7 @@ build() {
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_EXE_LINKER_FLAGS="$link_flags" \
     -DCMAKE_SHARED_LINKER_FLAGS="$link_flags" \
-    -DSKETCHYUP_NATIVE_FIXTURES_IN_ALL=OFF \
+    -DSKETCHYUP_NATIVE_FIXTURES_IN_ALL=OFF -DSKETCHYUP_BUILD_PREVIEW_WORKER=ON \
     -DSKETCHYUP_BUILD_IFC="$_with_ifc" -DSKETCHYUP_IFC_JOBS="$ifc_jobs"
   cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-1}"
 }

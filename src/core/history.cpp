@@ -7,14 +7,16 @@ HistoryPage Document::history(size_t offset, size_t limit) const {
     const auto base = !undo_.empty()   ? undo_.front().before
                       : !redo_.empty() ? redo_.back().before
                                        : state_;
-    HistoryPage result{total,          undo_.size(),        offset, historyBytes_ + terrainHistoryBytes_,
-                       historyPruned_, base == savedState_, {}};
+    // A saved graph also records its node allocator. Undo cannot roll that floor back.
+    const bool floorMatches = !savedWallNodeFloor_ || savedWallNodeFloor_ == nextWallNodeId_;
+    HistoryPage result{total, undo_.size(), offset, historyBytes_ + terrainHistoryBytes_,
+                       historyPruned_, floorMatches && base == savedState_, {}};
     const auto end = offset + std::min(limit, total - offset);
     for (auto i = offset; i < end; ++i) {
         const auto &entry =
             i < undo_.size() ? undo_[i] : redo_[redo_.size() - 1 - (i - undo_.size())];
         result.entries.push_back({i + 1, entry.edit.label, entry.edit.metadata, i < undo_.size(),
-                                  entry.after == savedState_});
+                                  floorMatches && entry.after == savedState_});
     }
     return result;
 }

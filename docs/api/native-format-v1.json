@@ -1,11 +1,11 @@
 {
     "apiVersion": 1,
     "containerVersion": 2,
-    "documentVersion": 35,
+    "documentVersion": 37,
     "fileLimitBytes": "2147483648",
     "format": "sketchyup",
     "migrationReplacesFiles": false,
-    "publicSchema": "sketchyup-document-v35",
+    "publicSchema": "sketchyup-document-v37",
     "readDocumentVersions": [
         1,
         2,
@@ -41,7 +41,9 @@
         32,
         33,
         34,
-        35
+        35,
+        36,
+        37
     ],
     "units": "m",
     "unknownRequiredRecords": "reject",

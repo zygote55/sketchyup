@@ -577,9 +577,13 @@ int main(int argc, char **argv) {
             check(exported["command"] == "catalog.export" && !exported["data"].toString().isEmpty(),
                   "catalog.export captures the document style as base64url");
         }
+        check(run(room, clearanceInspectionQuery,
+                  {{"bodies", QJsonArray{QString::number(roomRoot), QString::number(window)}}})
+                      ["total"] == 1,
+              "Clearance discovery resolves explicit body IDs");
         QFile published(QString(SOURCE_DIR) + "/docs/api/inspection-v1.json");
         check(published.open(QIODevice::ReadOnly) &&
-                  QJsonDocument::fromJson(published.readAll()).object() == inspectionCapabilities(),
+                  QJsonDocument::fromJson(published.readAll()).object() == inspectionCapabilities(InspectionSurface::External),
               "Published inspection schemas must match the executable registry");
         for (const auto &entry : inspectionCatalog()) {
             const auto schema = entry.toObject();

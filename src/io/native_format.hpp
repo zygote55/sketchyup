@@ -5,10 +5,12 @@ namespace sketchy {
 class Document;
 // Verify and atomically publish a new native container; never replace an existing path.
 QJsonObject createNativeFile(const Document &document, const QString &output);
-// The newest schema this build reads and can write (ADR 0174 section 3): a material with a
-// real-world texture size, with required feature material-texture-size-v1. A geographic site
-// record (ADR 0181 §2.1) is schema 32; the two features are independent.
-inline constexpr int nativeDocumentVersion = 35, nativeContainerVersion = 2;
+// Schema 36 (ADR 0187) stores a document-root wall graph.
+inline constexpr int nativeWallGraphDocumentVersion = 36;
+// Schema 37 adds persistent wall opening rules to the wall graph.
+inline constexpr int nativeWallRulesDocumentVersion = 37;
+inline constexpr int nativeDocumentVersion = nativeWallRulesDocumentVersion;
+inline constexpr int nativeContainerVersion = 2;
 // The schema of the R107.b2 georeferenced reference image (ADR 0181, R107.b2 design "The record
 // (schema 35)"): an orthophoto placed by its world file or GeoTIFF tags, with required feature
 // reference-geo-v1. A reference image without the record is written as before.
@@ -46,7 +48,9 @@ inline constexpr int nativeTerrainFreeDocumentVersion = 28;
 // schema 33 with required feature material-texture-size-v1 (ADR 0174 section 3), refused by
 // the released readers with the same container refusal. A geographic record on the site origin
 // is schema 32 with required feature geographic-site-v1 (ADR 0181 §2.1), refused by 1.3 and older
-// with the same newer-format path. Allocator floors alone never raise the schema.
+// with the same newer-format path. A wall graph is schema 36 with required feature wall-graph-v1.
+// A graph with opening rules is schema 37 with the additional required feature wall-rules-v1.
+// Allocator floors alone never raise the schema.
 int nativeDocumentVersionFor(const Document &document);
 // Fully decode and validate before reporting any file as valid. Never rewrite input.
 QJsonObject inspectNativeFile(const QString &path);

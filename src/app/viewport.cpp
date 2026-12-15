@@ -1930,6 +1930,7 @@ void Viewport::paintScene(QPaintDevice *device) {
     paintParameterOverlay(p);
     paintAssemblyOverlay(p);
     paintTerrainEditHighlight(p); // R096.f2: the Terrain edits section's selected change
+    paintClearancePair(p);
     paintTerrainBrush(p);
     if (hasFocus()) {
         p.setPen(QPen(colors_.canvasRing, 2));
@@ -1968,6 +1969,8 @@ void Viewport::paintScene(QPaintDevice *device) {
     const auto textures = textureSummary();
     if (!textures.isEmpty())
         p.drawText(QRect(20, labelBaseline + 10, width() - 40, 40), Qt::TextWordWrap, textures);
+    paintWallRooms(p, transform,
+                   std::max(labelBaseline + (textures.isEmpty() ? 8 : 54), 56));
     const QString status = "Z up   ·   Inference 8 px   ·   Grid fallback " +
                            displayLength(.1, doc_.displayUnits(), doc_.displayPrecision());
     statusLinePainted_ = QRect(20, hudBottom() - 22 - metrics.ascent(),

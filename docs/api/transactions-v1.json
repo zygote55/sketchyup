@@ -162,6 +162,46 @@
                                 {
                                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                                     "additionalProperties": false,
+                                    "description": "Require final world-space clearance between solids",
+                                    "properties": {
+                                        "bodies": {
+                                            "description": "Explicit solid geometry bodies; checks every distinct pair",
+                                            "items": {
+                                                "description": "Canonical uint64 decimal string",
+                                                "maxLength": 20,
+                                                "pattern": "^[1-9][0-9]*$",
+                                                "type": "string"
+                                            },
+                                            "maxItems": 16,
+                                            "minItems": 2,
+                                            "type": "array",
+                                            "uniqueItems": true
+                                        },
+                                        "command": {
+                                            "const": "assert.clearance"
+                                        },
+                                        "minimumDistance": {
+                                            "description": "Inclusive minimum in metres between separated solids; contact fails",
+                                            "minimum": 0,
+                                            "type": "number"
+                                        },
+                                        "pairBudget": {
+                                            "default": 128,
+                                            "maximum": 128,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "required": [
+                                        "bodies",
+                                        "minimumDistance",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
                                     "description": "Place a managed reference image",
                                     "properties": {
                                         "asset": {
@@ -5564,6 +5604,511 @@
                                 {
                                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                                     "additionalProperties": false,
+                                    "description": "Create a straight wall in the document wall graph",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.create"
+                                        },
+                                        "elevation": {
+                                            "type": "number"
+                                        },
+                                        "end": {
+                                            "description": "Existing node ID, new point XY in metres, or a new tee station in metres",
+                                            "oneOf": [
+                                                {
+                                                    "description": "Canonical uint64 decimal string",
+                                                    "maxLength": 20,
+                                                    "pattern": "^[1-9][0-9]*$",
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                        "x": {
+                                                            "type": "number"
+                                                        },
+                                                        "y": {
+                                                            "type": "number"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "x",
+                                                        "y"
+                                                    ],
+                                                    "type": "object"
+                                                },
+                                                {
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                        "carrier": {
+                                                            "description": "Canonical uint64 decimal string",
+                                                            "maxLength": 20,
+                                                            "pattern": "^[1-9][0-9]*$",
+                                                            "type": "string"
+                                                        },
+                                                        "station": {
+                                                            "type": "number"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "carrier",
+                                                        "station"
+                                                    ],
+                                                    "type": "object"
+                                                }
+                                            ]
+                                        },
+                                        "height": {
+                                            "type": "number"
+                                        },
+                                        "justification": {
+                                            "enum": [
+                                                "center",
+                                                "left",
+                                                "right"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "start": {
+                                            "description": "Existing node ID, new point XY in metres, or a new tee station in metres",
+                                            "oneOf": [
+                                                {
+                                                    "description": "Canonical uint64 decimal string",
+                                                    "maxLength": 20,
+                                                    "pattern": "^[1-9][0-9]*$",
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                        "x": {
+                                                            "type": "number"
+                                                        },
+                                                        "y": {
+                                                            "type": "number"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "x",
+                                                        "y"
+                                                    ],
+                                                    "type": "object"
+                                                },
+                                                {
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                        "carrier": {
+                                                            "description": "Canonical uint64 decimal string",
+                                                            "maxLength": 20,
+                                                            "pattern": "^[1-9][0-9]*$",
+                                                            "type": "string"
+                                                        },
+                                                        "station": {
+                                                            "type": "number"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "carrier",
+                                                        "station"
+                                                    ],
+                                                    "type": "object"
+                                                }
+                                            ]
+                                        },
+                                        "thickness": {
+                                            "type": "number"
+                                        }
+                                    },
+                                    "required": [
+                                        "start",
+                                        "end",
+                                        "thickness",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Move a point or tee node in the wall graph",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.move_node"
+                                        },
+                                        "node": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "position": {
+                                            "description": "Point XY in metres or a station in metres along the carrier axis",
+                                            "oneOf": [
+                                                {
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                        "x": {
+                                                            "type": "number"
+                                                        },
+                                                        "y": {
+                                                            "type": "number"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "x",
+                                                        "y"
+                                                    ],
+                                                    "type": "object"
+                                                },
+                                                {
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                        "carrier": {
+                                                            "description": "Canonical uint64 decimal string",
+                                                            "maxLength": 20,
+                                                            "pattern": "^[1-9][0-9]*$",
+                                                            "type": "string"
+                                                        },
+                                                        "station": {
+                                                            "type": "number"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "carrier",
+                                                        "station"
+                                                    ],
+                                                    "type": "object"
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "node",
+                                        "position",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Detach a joined wall end to a free XY point",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.detach_end"
+                                        },
+                                        "end": {
+                                            "enum": [
+                                                "start",
+                                                "end"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "position": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                                "x": {
+                                                    "type": "number"
+                                                },
+                                                "y": {
+                                                    "type": "number"
+                                                }
+                                            },
+                                            "required": [
+                                                "x",
+                                                "y"
+                                            ],
+                                            "type": "object"
+                                        },
+                                        "wall": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "wall",
+                                        "end",
+                                        "position",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Slide a tee-to-tee wall along its left normal",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.slide"
+                                        },
+                                        "distance": {
+                                            "type": "number"
+                                        },
+                                        "wall": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "wall",
+                                        "distance",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Bind or update a rectangular wall opening",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.opening.set"
+                                        },
+                                        "height": {
+                                            "type": "number"
+                                        },
+                                        "kind": {
+                                            "enum": [
+                                                "door",
+                                                "window"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "placement": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "side": {
+                                            "enum": [
+                                                "left",
+                                                "right"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "sill": {
+                                            "type": "number"
+                                        },
+                                        "station": {
+                                            "type": "number"
+                                        },
+                                        "wall": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "width": {
+                                            "type": "number"
+                                        }
+                                    },
+                                    "required": [
+                                        "placement",
+                                        "wall",
+                                        "side",
+                                        "kind",
+                                        "station",
+                                        "sill",
+                                        "width",
+                                        "height",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Release a wall opening and keep its placement",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.opening.detach"
+                                        },
+                                        "placement": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "placement",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Remove a wall opening and its placement",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.opening.delete"
+                                        },
+                                        "placement": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "placement",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Set a fixed opening offset along its host wall",
+                                    "oneOf": [
+                                        {
+                                            "not": {
+                                                "required": [
+                                                    "driver"
+                                                ]
+                                            },
+                                            "properties": {
+                                                "anchor": {
+                                                    "enum": [
+                                                        "start",
+                                                        "end"
+                                                    ],
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "properties": {
+                                                "anchor": {
+                                                    "const": "opening"
+                                                }
+                                            },
+                                            "required": [
+                                                "driver"
+                                            ]
+                                        }
+                                    ],
+                                    "properties": {
+                                        "anchor": {
+                                            "enum": [
+                                                "start",
+                                                "end",
+                                                "opening"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "command": {
+                                            "const": "wall.rule.fixed"
+                                        },
+                                        "driver": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "offset": {
+                                            "description": "Signed offset in metres along the host axis",
+                                            "type": "number"
+                                        },
+                                        "placement": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "wall": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "wall",
+                                        "placement",
+                                        "anchor",
+                                        "offset",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Set equal clear gaps between ordered wall openings",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.rule.spacing"
+                                        },
+                                        "endMargin": {
+                                            "description": "Additional clearance in metres at this wall end",
+                                            "minimum": 0,
+                                            "type": "number"
+                                        },
+                                        "members": {
+                                            "description": "Opening placements in start-to-end order; the first is the rule key",
+                                            "items": {
+                                                "description": "Canonical uint64 decimal string",
+                                                "maxLength": 20,
+                                                "pattern": "^[1-9][0-9]*$",
+                                                "type": "string"
+                                            },
+                                            "maxItems": 256,
+                                            "minItems": 2,
+                                            "type": "array",
+                                            "uniqueItems": true
+                                        },
+                                        "startMargin": {
+                                            "description": "Additional clearance in metres at this wall end",
+                                            "minimum": 0,
+                                            "type": "number"
+                                        },
+                                        "wall": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "wall",
+                                        "members",
+                                        "startMargin",
+                                        "endMargin",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Release a wall rule and keep its opening stations",
+                                    "properties": {
+                                        "command": {
+                                            "const": "wall.rule.release"
+                                        },
+                                        "rule": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "rule",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
                                     "description": "Draw face",
                                     "properties": {
                                         "command": {
@@ -7198,6 +7743,124 @@
                                     "required": [
                                         "body",
                                         "delta",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Align placement minima, centers or maxima to a fixed anchor",
+                                    "properties": {
+                                        "alignment": {
+                                            "enum": [
+                                                "minimum",
+                                                "center",
+                                                "maximum"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "anchor": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "axis": {
+                                            "enum": [
+                                                "x",
+                                                "y",
+                                                "z"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "command": {
+                                            "const": "layout.align"
+                                        },
+                                        "frame": {
+                                            "description": "0 for world axes, or a fixed context ID for its local axes",
+                                            "maxLength": 20,
+                                            "pattern": "^(0|[1-9][0-9]*)$",
+                                            "type": "string"
+                                        },
+                                        "placements": {
+                                            "description": "Independent whole placements; extents include descendant geometry",
+                                            "items": {
+                                                "description": "Canonical uint64 decimal string",
+                                                "maxLength": 20,
+                                                "pattern": "^[1-9][0-9]*$",
+                                                "type": "string"
+                                            },
+                                            "maxItems": 10000,
+                                            "minItems": 2,
+                                            "type": "array",
+                                            "uniqueItems": true
+                                        }
+                                    },
+                                    "required": [
+                                        "placements",
+                                        "frame",
+                                        "axis",
+                                        "anchor",
+                                        "alignment",
+                                        "command"
+                                    ],
+                                    "type": "object"
+                                },
+                                {
+                                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                    "additionalProperties": false,
+                                    "description": "Distribute equal gaps between two fixed placements",
+                                    "properties": {
+                                        "axis": {
+                                            "enum": [
+                                                "x",
+                                                "y",
+                                                "z"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "command": {
+                                            "const": "layout.distribute"
+                                        },
+                                        "end": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "frame": {
+                                            "description": "0 for world axes, or a fixed context ID for its local axes",
+                                            "maxLength": 20,
+                                            "pattern": "^(0|[1-9][0-9]*)$",
+                                            "type": "string"
+                                        },
+                                        "placements": {
+                                            "description": "Independent whole placements; extents include descendant geometry",
+                                            "items": {
+                                                "description": "Canonical uint64 decimal string",
+                                                "maxLength": 20,
+                                                "pattern": "^[1-9][0-9]*$",
+                                                "type": "string"
+                                            },
+                                            "maxItems": 10000,
+                                            "minItems": 3,
+                                            "type": "array",
+                                            "uniqueItems": true
+                                        },
+                                        "start": {
+                                            "description": "Canonical uint64 decimal string",
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "placements",
+                                        "frame",
+                                        "axis",
+                                        "start",
+                                        "end",
                                         "command"
                                     ],
                                     "type": "object"
@@ -11989,7 +12652,8 @@
                                             "geometry",
                                             "group",
                                             "component",
-                                            "reference_image"
+                                            "reference_image",
+                                            "terrain"
                                         ],
                                         "type": "string"
                                     },
@@ -12866,6 +13530,60 @@
                                     "apiVersion": {
                                         "const": 1
                                     },
+                                    "bodies": {
+                                        "items": {
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "maxItems": 32,
+                                        "minItems": 2,
+                                        "type": "array"
+                                    },
+                                    "cursor": {
+                                        "maxLength": 512,
+                                        "type": "string"
+                                    },
+                                    "documentId": {
+                                        "maxLength": 128,
+                                        "type": "string"
+                                    },
+                                    "expectedRevision": {
+                                        "maxLength": 20,
+                                        "pattern": "^(0|[1-9][0-9]*)$",
+                                        "type": "string"
+                                    },
+                                    "limit": {
+                                        "maximum": 100,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                    },
+                                    "pairBudget": {
+                                        "default": 128,
+                                        "maximum": 128,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                    },
+                                    "query": {
+                                        "const": "geometry.clearance"
+                                    }
+                                },
+                                "required": [
+                                    "bodies",
+                                    "apiVersion",
+                                    "documentId",
+                                    "expectedRevision",
+                                    "query"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "apiVersion": {
+                                        "const": 1
+                                    },
                                     "documentId": {
                                         "maxLength": 128,
                                         "type": "string"
@@ -13364,6 +14082,43 @@
                                     "request": {
                                         "additionalProperties": false,
                                         "properties": {
+                                            "architecture": {
+                                                "additionalProperties": false,
+                                                "properties": {
+                                                    "openings": {
+                                                        "items": {
+                                                            "maxLength": 20,
+                                                            "pattern": "^[1-9][0-9]*$",
+                                                            "type": "string"
+                                                        },
+                                                        "maxItems": 256,
+                                                        "minItems": 0,
+                                                        "type": "array"
+                                                    },
+                                                    "rooms": {
+                                                        "items": {
+                                                            "maxLength": 24576,
+                                                            "type": "string"
+                                                        },
+                                                        "maxItems": 128,
+                                                        "minItems": 0,
+                                                        "type": "array"
+                                                    },
+                                                    "walls": {
+                                                        "items": {
+                                                            "maxLength": 20,
+                                                            "pattern": "^[1-9][0-9]*$",
+                                                            "type": "string"
+                                                        },
+                                                        "maxItems": 64,
+                                                        "minItems": 0,
+                                                        "type": "array"
+                                                    }
+                                                },
+                                                "required": [
+                                                ],
+                                                "type": "object"
+                                            },
                                             "filters": {
                                                 "additionalProperties": false,
                                                 "properties": {
@@ -13433,11 +14188,12 @@
                                                             "enum": [
                                                                 "counts",
                                                                 "areas",
-                                                                "volumes"
+                                                                "volumes",
+                                                                "architecture"
                                                             ],
                                                             "type": "string"
                                                         },
-                                                        "maxItems": 3,
+                                                        "maxItems": 4,
                                                         "minItems": 1,
                                                         "type": "array"
                                                     }
@@ -13464,6 +14220,316 @@
                                 },
                                 "required": [
                                     "request",
+                                    "apiVersion",
+                                    "documentId",
+                                    "expectedRevision",
+                                    "query"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "apiVersion": {
+                                        "const": 1
+                                    },
+                                    "chordTolerance": {
+                                        "description": "DXF arc chord tolerance in metres; default 0.05",
+                                        "maximum": 100,
+                                        "minimum": 1e-06,
+                                        "type": "number"
+                                    },
+                                    "columns": {
+                                        "anyOf": [
+                                            {
+                                                "description": "Column preset",
+                                                "enum": [
+                                                    "PNEZD",
+                                                    "PENZD",
+                                                    "ENZ",
+                                                    "XYZ"
+                                                ],
+                                                "type": "string"
+                                            },
+                                            {
+                                                "items": {
+                                                    "description": "Meaning of one point-file column",
+                                                    "enum": [
+                                                        "point",
+                                                        "easting",
+                                                        "northing",
+                                                        "elevation",
+                                                        "description",
+                                                        "ignore"
+                                                    ],
+                                                    "type": "string"
+                                                },
+                                                "maxItems": 64,
+                                                "minItems": 1,
+                                                "type": "array"
+                                            }
+                                        ]
+                                    },
+                                    "crs": {
+                                        "description": "Informational CRS label for a new site origin",
+                                        "maxLength": 64,
+                                        "type": "string"
+                                    },
+                                    "data": {
+                                        "description": "Canonical base64 of the source file within the 16 KiB query budget",
+                                        "maxLength": 16384,
+                                        "type": "string"
+                                    },
+                                    "delimiter": {
+                                        "description": "Point-file delimiter; detected when omitted",
+                                        "enum": [
+                                            "comma",
+                                            "tab",
+                                            "semicolon",
+                                            "whitespace"
+                                        ],
+                                        "type": "string"
+                                    },
+                                    "documentId": {
+                                        "maxLength": 128,
+                                        "type": "string"
+                                    },
+                                    "expectedRevision": {
+                                        "maxLength": 20,
+                                        "pattern": "^(0|[1-9][0-9]*)$",
+                                        "type": "string"
+                                    },
+                                    "flatMode": {
+                                        "description": "Flat-triangle handling; default flip",
+                                        "enum": [
+                                            "flip",
+                                            "reportOnly"
+                                        ],
+                                        "type": "string"
+                                    },
+                                    "format": {
+                                        "description": "DXF terrain mode or a CSV/XYZ/PNEZD point file",
+                                        "enum": [
+                                            "dxf",
+                                            "points"
+                                        ],
+                                        "type": "string"
+                                    },
+                                    "header": {
+                                        "description": "Whether the first data line is a header; detected when omitted",
+                                        "type": "boolean"
+                                    },
+                                    "maxEdgeLength": {
+                                        "maximum": 2000000,
+                                        "minimum": 0.001,
+                                        "type": "number"
+                                    },
+                                    "origin": {
+                                        "additionalProperties": false,
+                                        "description": "Explicit site origin in metres; default: the proposed origin, or the document's",
+                                        "properties": {
+                                            "easting": {
+                                                "maximum": 100000000,
+                                                "minimum": -100000000,
+                                                "type": "number"
+                                            },
+                                            "elevation": {
+                                                "maximum": 100000000,
+                                                "minimum": -100000000,
+                                                "type": "number"
+                                            },
+                                            "northing": {
+                                                "maximum": 100000000,
+                                                "minimum": -100000000,
+                                                "type": "number"
+                                            }
+                                        },
+                                        "required": [
+                                            "easting",
+                                            "northing"
+                                        ],
+                                        "type": "object"
+                                    },
+                                    "query": {
+                                        "const": "terrain.inspect_source"
+                                    },
+                                    "roles": {
+                                        "additionalProperties": {
+                                            "description": "Role of a DXF layer or point description code",
+                                            "enum": [
+                                                "auto",
+                                                "contour",
+                                                "breakline",
+                                                "boundary",
+                                                "hole",
+                                                "ground",
+                                                "ignore"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "maxProperties": 1024,
+                                        "propertyNames": {
+                                            "maxLength": 256
+                                        },
+                                        "type": "object"
+                                    },
+                                    "sourceName": {
+                                        "description": "Source file name for the provenance",
+                                        "maxLength": 256,
+                                        "type": "string"
+                                    },
+                                    "steinerFill": {
+                                        "type": "boolean"
+                                    },
+                                    "units": {
+                                        "description": "Source unit; required for point files and unitless DXF; usft is the US survey foot (1200/3937 m); header follows $INSUNITS",
+                                        "enum": [
+                                            "mm",
+                                            "cm",
+                                            "m",
+                                            "in",
+                                            "ft",
+                                            "usft",
+                                            "header"
+                                        ],
+                                        "type": "string"
+                                    }
+                                },
+                                "required": [
+                                    "data",
+                                    "format",
+                                    "apiVersion",
+                                    "documentId",
+                                    "expectedRevision",
+                                    "query"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "apiVersion": {
+                                        "const": 1
+                                    },
+                                    "assets": {
+                                        "default": true,
+                                        "type": "boolean"
+                                    },
+                                    "cursor": {
+                                        "maxLength": 512,
+                                        "type": "string"
+                                    },
+                                    "definitions": {
+                                        "default": true,
+                                        "type": "boolean"
+                                    },
+                                    "documentId": {
+                                        "maxLength": 128,
+                                        "type": "string"
+                                    },
+                                    "expectedRevision": {
+                                        "maxLength": 20,
+                                        "pattern": "^(0|[1-9][0-9]*)$",
+                                        "type": "string"
+                                    },
+                                    "limit": {
+                                        "maximum": 100,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                    },
+                                    "materials": {
+                                        "default": true,
+                                        "type": "boolean"
+                                    },
+                                    "query": {
+                                        "const": "document.unused_records"
+                                    }
+                                },
+                                "required": [
+                                    "apiVersion",
+                                    "documentId",
+                                    "expectedRevision",
+                                    "query"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "apiVersion": {
+                                        "const": 1
+                                    },
+                                    "cursor": {
+                                        "maxLength": 512,
+                                        "type": "string"
+                                    },
+                                    "documentId": {
+                                        "maxLength": 128,
+                                        "type": "string"
+                                    },
+                                    "expectedRevision": {
+                                        "maxLength": 20,
+                                        "pattern": "^(0|[1-9][0-9]*)$",
+                                        "type": "string"
+                                    },
+                                    "kind": {
+                                        "enum": [
+                                            "tag",
+                                            "material",
+                                            "definition",
+                                            "camera_path",
+                                            "render_preset"
+                                        ],
+                                        "type": "string"
+                                    },
+                                    "limit": {
+                                        "maximum": 100,
+                                        "minimum": 1,
+                                        "type": "integer"
+                                    },
+                                    "query": {
+                                        "const": "document.inventory"
+                                    }
+                                },
+                                "required": [
+                                    "kind",
+                                    "apiVersion",
+                                    "documentId",
+                                    "expectedRevision",
+                                    "query"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "apiVersion": {
+                                        "const": 1
+                                    },
+                                    "body": {
+                                        "maxLength": 20,
+                                        "pattern": "^[1-9][0-9]*$",
+                                        "type": "string"
+                                    },
+                                    "documentId": {
+                                        "maxLength": 128,
+                                        "type": "string"
+                                    },
+                                    "expectedRevision": {
+                                        "maxLength": 20,
+                                        "pattern": "^(0|[1-9][0-9]*)$",
+                                        "type": "string"
+                                    },
+                                    "query": {
+                                        "const": "entity.resolve_body"
+                                    }
+                                },
+                                "required": [
+                                    "body",
                                     "apiVersion",
                                     "documentId",
                                     "expectedRevision",

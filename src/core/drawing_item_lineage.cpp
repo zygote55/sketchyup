@@ -17,6 +17,15 @@ template <class Record> auto boundAnchors(Record &item) {
         result = {&label->target.anchor};
     return result;
 }
+bool deletedComponentMember(const Document &before, const Document &after, Id body) {
+    if (after.bodies().contains(body) || !before.bodies().contains(body))
+        return false;
+    for (Id parent = before.bodies().at(body)->parent; parent;
+         parent = before.bodies().at(parent)->parent)
+        if (before.instances().contains(parent) && !after.bodies().contains(parent))
+            return true;
+    return false;
+}
 bool entityExists(const Body &body, const AnnotationAnchor &anchor) {
     return anchor.kind == AnchorKind::Vertex ? body.surface.vertices.contains(anchor.entity)
                                              : body.topology.edges.contains(anchor.entity);
@@ -60,6 +69,8 @@ std::optional<AnnotationAnchor> remapDrawingAnchor(const Document &before, const
     if ((anchor.kind != AnchorKind::Vertex && anchor.kind != AnchorKind::Edge) ||
         anchor.state != AnchorState::Resolved)
         return {};
+    if (before.wallGraph() && before.wallGraph()->walls.contains(anchor.body))
+        return remapAnnotationAnchor(before, after, changes, anchor);
     // An anchor that already failed to resolve is never re-bound.
     const auto previous = resolveAnnotationAnchor(before, anchor);
     if (previous.state != AnchorState::Resolved)
@@ -95,6 +106,29 @@ bool drawingAnchorsTouched(const DrawingItemRecords &items,
     }
     return false;
 }
+void validateStoredDrawingAnchors(const DrawingItemRecords &items, const WallGraph *graph) {
+    for (const auto &[id, item] : items)
+        for (const auto *anchor : boundAnchors(*item)) {
+            if (anchor->state == AnchorState::Resolved)
+                continue;
+            if (!graph || !graph->walls.contains(anchor->body))
+                throw std::runtime_error("Only projected wall anchors can store a review state");
+            const auto &roles = graph->walls.at(anchor->body).roles;
+            const auto &table = anchor->kind == AnchorKind::Edge ? roles.edges : roles.vertices;
+            if (anchor->state == AnchorState::Missing &&
+                std::ranges::any_of(table, [&](const auto &role) { return role.second == anchor->entity; }))
+                throw std::runtime_error("A missing wall anchor still names a live role");
+        }
+}
+void validateAuthoredDrawingAnchors(const DrawingItemRecord &item,
+                                    const DrawingItemRecord *previous) {
+    const auto anchors = boundAnchors(item);
+    const auto old = previous ? boundAnchors(*previous) : std::vector<const AnnotationAnchor *>{};
+    for (size_t i = 0; i < anchors.size(); ++i)
+        if (anchors[i]->state != AnchorState::Resolved &&
+            (i >= old.size() || *anchors[i] != *old[i]))
+            throw std::runtime_error("New drawing item anchors must resolve");
+}
 bool drawingItemAnchorsOnly(const DrawingItemRecord &before, const DrawingItemRecord &after) {
     if (before.kind() != after.kind())
         return false;
@@ -127,6 +161,17 @@ void resolveDrawingAnchorEdit(const Document &before, const Document &after,
                 validateAnnotationAnchor(*successor);
                 *anchor = *successor;
                 changed = true;
+            } else if (std::holds_alternative<DrawingLabelItem>(updated.data) &&
+                       deletedComponentMember(before, after, anchor->body)) {
+                // A component can move through its parent without ever editing this
+                // member. Capture the last world point at deletion, after giving
+                // explicit lineage a chance to transfer the binding. Keep its IDs
+                // and derive Missing on lookup, as in existing graph-free files.
+                const auto previous = resolveAnnotationAnchor(before, *anchor);
+                if (previous.state == AnchorState::Resolved) {
+                    anchor->fallback = previous.point;
+                    changed = true;
+                }
             }
         }
         if (!changed || updated == *pointer)

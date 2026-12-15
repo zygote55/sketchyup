@@ -32,9 +32,13 @@
 class QTabBar;
 class QTimer;
 class QVariantAnimation;
+class QPainter;
 namespace sketchy {
 struct ComponentBundle; // io/library_bundle.hpp
 struct StyleEdit; // io/model_style_io.hpp
+struct WallRoomPlan; // core/wall_rooms.hpp
+enum class WallRoomDiagnosticKind;
+QString wallRoomDiagnosticTitle(WallRoomDiagnosticKind kind);
 class TerrainPreviewWorker; // app/terrain_preview_worker.hpp
 class Viewport : public QOpenGLWidget {
     Q_OBJECT
@@ -133,8 +137,10 @@ class Viewport : public QOpenGLWidget {
     // "has its own values" dialog); the opener returns true when it handled the request.
     void setContextOpener(std::function<bool(Id)> opener) { contextOpener_ = std::move(opener); }
     void openContext(Id context);
+    void setClearancePair(Id first = 0, Id second = 0);
     void makeGroup();
     void explodeGroups();
+    void layoutPlacements(QJsonObject command);
     void mergeContextGeometry();
     Id componentScope() const;
     void makeComponent(const QString &name);
@@ -390,6 +396,8 @@ class Viewport : public QOpenGLWidget {
     QString applyStyleFile(const QByteArray &bytes, const QString &name);
     void applyModelSolar(const SolarSettings &solar);
     QPointF project(Vec3 p) const;
+    std::shared_ptr<const WallRoomPlan> disclosedWallRooms();
+    const QStringList &paintedWallRoomLabels() const { return paintedWallRoomLabels_; }
     std::pair<Id, Id> pick(QPointF point) const;
     std::pair<Id, Id> pickEdge(QPointF point, double radius = 6) const;
     struct Bounds {
@@ -525,6 +533,7 @@ class Viewport : public QOpenGLWidget {
     // The opening outline in logical viewport pixels (a gluing assembly's ghost).
     QPolygonF assemblyOpeningOutline() const;
   signals:
+    void assistantPreviewChanged();
     // Placement mode ended: by placing (`placed`, the new placement) or by cancelling.
     void assemblyPlacementEnded(bool placed, qulonglong placement);
     void stretchPlaneMoved(double at, bool finished);
@@ -538,6 +547,7 @@ class Viewport : public QOpenGLWidget {
     void measurementsRequested(const QString &text);
     void measurementPreview(const QString &text);
     void changed();
+    void wallRoomPreviewVisibilityChanged();
     void sceneRecalled(qulonglong scene);
     void message(const QString &text);
     // R095.e1: the hovered tile's terrain that the current tool refuses (0 when the pointer left
@@ -916,6 +926,12 @@ class Viewport : public QOpenGLWidget {
     } editHighlight_;
     void buildTerrainEditHighlight();
     void paintTerrainEditHighlight(QPainter &painter);
+    struct ClearanceHighlight {
+        Document::SaveStamp stamp;
+        std::array<Bounds, 2> bounds;
+    };
+    std::optional<ClearanceHighlight> clearanceHighlight_;
+    void paintClearancePair(QPainter &painter);
     SelectionSet boxBase_;
     QPointF selectionStart_, selectionEnd_, lastClickPosition_;
     bool selectionPressed_{}, selectingBox_{}, pickDirty_{true}, overlayDirty_{true};
@@ -1217,6 +1233,13 @@ class Viewport : public QOpenGLWidget {
     QRect projectionLabelPainted_;
     QRect statusLinePainted_;
     QRect selectHintPainted_;
+    Document::SaveStamp wallRoomStamp_;
+    std::uint64_t wallRoomRevision_{};
+    std::shared_ptr<const WallRoomPlan> wallRoomPlan_;
+    std::vector<std::optional<Vec3>> wallRoomAnchors_;
+    QStringList paintedWallRoomLabels_;
+    bool wallRoomPreviewHidden_{};
+    void paintWallRooms(QPainter &painter, const QMatrix4x4 &transform, int top);
     QString graphics_;
     QMatrix4x4 matrix() const;
     std::pair<Vec3, Vec3> ray(QPointF p) const;

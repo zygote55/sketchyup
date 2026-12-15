@@ -62,7 +62,8 @@ const char *anchorStateName(AnchorState state) {
     }
     return "?";
 }
-bool reachesFrame(const MeasuredAnnotation &annotation, const MeasuredPage &page) {
+} // namespace
+bool drawingAnnotationReachesFrame(const MeasuredAnnotation &annotation, const MeasuredPage &page) {
     auto low = annotation.textPoint, high = annotation.textPoint;
     for (auto p : annotation.anchors) {
         low = {std::min(low.x, p.x), std::min(low.y, p.y), 0};
@@ -70,7 +71,6 @@ bool reachesFrame(const MeasuredAnnotation &annotation, const MeasuredPage &page
     }
     return high.x >= 0 && high.y >= 0 && low.x <= page.widthMm && low.y <= page.heightMm;
 }
-} // namespace
 Vec3 DrawingViewProjection::worldToSheet(Vec3 world) const {
     const auto p = page.project(world);
     return {p.x + frame.xMm, p.y + frame.yMm, p.z};
@@ -140,7 +140,7 @@ std::string drawingFingerprint(const MeasuredDrawing &drawing,
                 (hidden ? " h\n" : " v\n");
     std::vector<std::string> annotations;
     for (const auto &annotation : drawing.annotations) {
-        if (!reachesFrame(annotation, page))
+        if (!drawingAnnotationReachesFrame(annotation, page))
             continue;
         const auto &record = annotation.record;
         const auto &measured = annotation.measurement;

@@ -104,6 +104,9 @@ void Window::unitsSettings(bool firstRun) {
             // First-run defaults affect only a pristine blank document, never an opened model.
             if (firstRun && path_.isEmpty() && !doc_.dirty() && !doc_.canUndo() &&
                 doc_.bodies().empty() && doc_.revision() == 0) {
+                if (!retireModelProposals())
+                    throw std::runtime_error("Resolve the current proposal before changing units.");
+                assistant_->closeSession();
                 doc_ = Document(selected, places);
                 clearIfcReportState(); // a new model: the IFC report chip's lifetime ends (16.1)
             } else if (!firstRun)

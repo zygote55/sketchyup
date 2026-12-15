@@ -9,8 +9,8 @@ namespace sketchy {
 // Page-item evaluation (ADR 0164 §3, R091.c). Everything here is pure: it reads a
 // Document (live or a readSnapshot copy) and never edits it. evaluateDrawingItem is
 // cheap: it needs no capture, only the bound view's scene camera and
-// drawingViewProjection. Anchors are resolved lazily by ID; model edits never
-// rewrite them, so a missing ID gives a derived broken state, never a silent rebind.
+// drawingViewProjection. Anchors resolve by ID and model edits can record
+// changes to their lineage or a broken state that requires explicit reattachment.
 
 enum class DrawingItemState { Current, Broken };
 const char *drawingItemStateName(DrawingItemState state);
@@ -19,7 +19,8 @@ const char *drawingItemStateName(DrawingItemState state);
 struct DrawingItemAnchorEvaluation {
     AnchorState state{AnchorState::Resolved};
     Vec3 world{};                        // Resolved world point, or the stored fallback.
-    std::optional<DrawingPointMm> paper; // Sheet millimetres when the view projects.
+    // Resolved position or the projected fallback of a persisted broken anchor.
+    std::optional<DrawingPointMm> paper;
 };
 
 // Derived title-block fields; never stored.
@@ -38,8 +39,8 @@ struct DrawingItemEvaluation {
     std::uint64_t revision{};
     DrawingItemState state{DrawingItemState::Current};
     // broken: sceneMissing, sceneHasNoCamera, notToScale (the view cannot project)
-    // and referenceMissing (an anchor's body or entity no longer exists). View
-    // reasons come first.
+    // and referenceMissing or referenceAmbiguous (an anchor needs review).
+    // View reasons come first.
     std::vector<std::string> reasons;
     std::vector<DrawingItemAnchorEvaluation> anchors; // Dimension (2) or view label (1).
     // Dimensions: the projected measured points, the dimension line placed from the
@@ -49,7 +50,7 @@ struct DrawingItemEvaluation {
     std::optional<DrawingPointMm> textMm;
     std::optional<double> paperLengthMm, valueMetres;
     // Display text: a dimension's prefix and value in the document's display units
-    // and precision, "[Missing reference]" when broken; a text or label's text.
+    // and precision, a review marker when broken; a text or label's text.
     std::string text;
     // Labels: the leader tip (the paper target, or the projected view anchor).
     std::optional<DrawingPointMm> tipMm;

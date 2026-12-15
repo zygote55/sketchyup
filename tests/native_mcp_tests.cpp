@@ -5,6 +5,8 @@
 #include "automation/mcp.hpp"
 #include "io/document_io.hpp"
 #include <QApplication>
+#include <QColorSpace>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -14,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWindow>
+#include <cmath>
 #include <future>
 #include <iostream>
 using namespace sketchy;
@@ -21,7 +24,7 @@ void check(bool ok, const char *message) {
     if (!ok)
         throw std::runtime_error(message);
 }
-QJsonObject rpc(int id, QString method, QJsonObject params = {}) {
+QJsonObject rpc(QJsonValue id, QString method, QJsonObject params = {}) {
     params["_meta"] = QJsonObject{{"io.modelcontextprotocol/protocolVersion", mcpProtocolVersion},
                                   {"io.modelcontextprotocol/clientCapabilities", QJsonObject{}}};
     return {{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}};
@@ -51,11 +54,14 @@ struct Client {
         const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
         check(process.write(bytes) == bytes.size(), "Bridge input accepted");
     }
-    QJsonObject read() {
+    QJsonObject read(qsizetype *wireBytes = nullptr) {
         check(QTest::qWaitFor([&] { return process.canReadLine(); }, 10000),
               ("Bridge reply: " + process.readAllStandardError()).constData());
         QJsonParseError error;
-        auto result = QJsonDocument::fromJson(process.readLine(), &error);
+        const auto line = process.readLine();
+        if (wireBytes)
+            *wireBytes = line.size();
+        auto result = QJsonDocument::fromJson(line, &error);
         check(error.error == QJsonParseError::NoError && result.isObject(), "Valid MCP reply");
         return result.object();
     }
@@ -76,6 +82,197 @@ QJsonObject content(const QJsonObject &reply) {
           "Successful tool reply");
     return reply["result"].toObject()["structuredContent"].toObject();
 }
+QJsonObject failure(const QJsonObject &reply, const char *code) {
+    const auto result = reply["result"].toObject();
+    const auto error = result["structuredContent"].toObject();
+    check(result["isError"] == true && error["code"] == code && !error.contains("data"),
+          ("Expected image-free tool failure " + QByteArray(code) + ", received " +
+           error["code"].toString().toUtf8()).constData());
+    return error;
+}
+
+QJsonObject thumbnailArguments(const QJsonObject &state) {
+    return {{"documentId", state["documentId"]}, {"expectedRevision", state["revision"]},
+            {"viewStamp", state["viewStamp"]}, {"maxWidth", 512}, {"maxHeight", 384}};
+}
+
+bool listsTool(const QJsonArray &entries, QString name) {
+    for (const auto &entry : entries)
+        if (entry.toObject()["name"] == name)
+            return true;
+    return false;
+}
+
+void compactDesktop(Window &window, const QTemporaryDir &files) {
+    auto &view = *window.viewport();
+    auto &doc = window.document();
+    const auto bytes = encodeContainer(doc);
+    const auto original = doc.saveStamp();
+    const auto path = files.filePath("compact.sock");
+    {
+        NativeMcpService service(view, path, false);
+        Client client(path);
+        const auto summary = content(client.invoke("model.summary", {}));
+        check(summary["binding"] == "desktop" && summary["profile"] == "inspect" &&
+                  summary["grants"].toObject()["image"] == false,
+              "Compact listener without images reports desktop Inspect");
+        client.send(rpc(1, "tools/list"));
+        const auto catalog = client.read()["result"].toObject()["tools"].toArray();
+        check(listsTool(catalog, "view.describe") && !listsTool(catalog, "view.thumbnail") &&
+                  !listsTool(catalog, "model.render") && !listsTool(catalog, "session.describe"),
+              "Compact catalog projects only granted tools");
+        check(content(client.invoke("tools.search", {{"text", "view.thumbnail"}}))["items"]
+                  .toArray().isEmpty(),
+              "Search hides the ungranted image tool");
+        failure(client.invoke("tools.describe", {{"name", "view.thumbnail"}}),
+                "UNSUPPORTED_CAPABILITY");
+        check(client.invoke("view.thumbnail", {}).contains("error") &&
+                  client.invoke("model.render", {}).contains("error") &&
+                  client.invoke("model.draft_begin", {}).contains("error"),
+              "Ungranted tools use unknown-tool errors");
+        auto escalation = rpc(2, "tools/call", {{"name", "view.thumbnail"}});
+        auto params = escalation["params"].toObject();
+        auto meta = params["_meta"].toObject();
+        meta["io.modelcontextprotocol/clientCapabilities"] = QJsonObject{{"image", true}};
+        params["_meta"] = meta;
+        escalation["params"] = params;
+        client.send(escalation);
+        check(client.read().contains("error"), "Client capability claims do not grant images");
+        const auto state = content(client.invoke("view.describe", {}));
+        check(state["documentId"] == summary["documentId"] &&
+                  state["view"].toObject()["rendererReady"] == true,
+              "Camera metadata remains available without image consent");
+        check(!content(client.invoke("model.inspect", {{"query", "document.describe"}})).isEmpty(),
+              "Compact bound model inspection works alongside viewport metadata");
+        failure(client.invoke("model.inspect", {{"query", "view.thumbnail"}}), "PERMISSION_DENIED");
+        client.close();
+    }
+    check(!QFile::exists(path), "Stopping compact listener releases its endpoint immediately");
+    auto service = std::make_unique<NativeMcpService>(view, path, true);
+    Client client(path);
+    check(content(client.invoke("model.summary", {}))["grants"].toObject()["image"] == true,
+          "New listener explicitly grants thumbnails");
+    client.send(rpc(17, "tools/list"));
+    const auto catalog = client.read()["result"].toObject()["tools"].toArray();
+    check(listsTool(catalog, "view.thumbnail") && !listsTool(catalog, "model.render") &&
+              !listsTool(catalog, "view.capture"),
+          "Desktop image consent exposes the thumbnail tool only");
+    check(listsTool(content(client.invoke("tools.search", {{"text", "view.thumbnail"}}))["items"]
+                        .toArray(), "view.thumbnail") &&
+              content(client.invoke("tools.describe", {{"name", "view.thumbnail"}}))
+                  ["example"].toObject().contains("viewStamp"),
+          "Thumbnail is consistently advertised through compact discovery");
+    auto state = content(client.invoke("view.describe", {}));
+    auto args = thumbnailArguments(state);
+    const auto call = rpc(QString(128, '"'), "tools/call",
+                          {{"name", "view.thumbnail"}, {"arguments", args}});
+    client.send(call);
+    qsizetype wireBytes{};
+    const auto reply = client.read(&wireBytes);
+    const auto capture = content(reply);
+    const auto result = reply["result"].toObject();
+    const auto text = result["content"].toArray()[0].toObject()["text"].toString();
+    const auto png = QByteArray::fromBase64(capture["data"].toString().toLatin1(),
+                                           QByteArray::AbortOnBase64DecodingErrors);
+    const auto image = QImage::fromData(png, "PNG");
+    const auto camera = capture["view"].toObject();
+    const auto sourceWidth = capture["sourceWidth"].toInt();
+    const auto sourceHeight = capture["sourceHeight"].toInt();
+    check(!image.isNull() && image.colorSpace() == QColorSpace(QColorSpace::SRgb) &&
+              image.width() == capture["width"] && image.height() == capture["height"] &&
+              image.width() <= std::min(512, sourceWidth) &&
+              image.height() <= std::min(384, sourceHeight) &&
+              std::abs(image.width() * sourceHeight - image.height() * sourceWidth) <=
+                  std::max(sourceWidth, sourceHeight),
+          "Thumbnail is an actual sRGB PNG fitted to the source without upscaling");
+    check(camera == state["view"].toObject() && capture["viewStamp"] == state["viewStamp"] &&
+              camera["devicePixelRatio"] == view.devicePixelRatioF() &&
+              std::abs(sourceWidth - view.width() * view.devicePixelRatioF()) <= 1 &&
+              std::abs(sourceHeight - view.height() * view.devicePixelRatioF()) <= 1,
+          "Thumbnail reports the expected camera and physical framebuffer size");
+    const auto sha = QCryptographicHash::hash(png, QCryptographicHash::Sha256).toHex();
+    check(capture["sha256"] == QString::fromLatin1(sha) &&
+              png.size() <= 360 * 1024 && wireBytes <= sessionResponseBytes &&
+              QJsonDocument::fromJson(text.toUtf8()).object() == capture &&
+              reply["id"] == call["id"],
+          "Complete LF-framed reply, both MCP representations, and PNG honor wire bounds");
+
+    {
+        Client other(path);
+        failure(other.invoke("view.thumbnail", args), "STALE_SOURCE");
+        other.close();
+    }
+
+    auto invalid = args;
+    invalid["maxWidth"] = 1025;
+    check(failure(client.invoke("view.thumbnail", invalid), "LIMIT_EXCEEDED")["details"]
+              .toObject()["reason"] == "image_dimensions",
+          "Oversize dimensions are refused with a bounded error");
+    invalid = args;
+    invalid["path"] = files.filePath("forbidden.png");
+    failure(client.invoke("view.thumbnail", invalid), "INVALID_REQUEST");
+    check(!QFile::exists(invalid["path"].toString()), "Thumbnail cannot write a requested file");
+    view.standardView(1);
+    view.fit();
+    check(failure(client.invoke("view.thumbnail", args), "STALE_SOURCE")["details"]
+              .toObject()["reason"] == "source_invalidated",
+          "Camera change invalidates thumbnail source");
+    view.setTool(Viewport::Tool::Rectangle);
+    view.setDrawingPlane(DrawingPlane::make({}, {0, 0, 1}, {1, 0, 0}));
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, view.project({2, 2, 0}).toPoint());
+    check(QTest::qWaitFor([&] { return view.inspectionBusy(); }), "Pending viewport gesture");
+    state = content(client.invoke("view.describe", {}));
+    failure(client.invoke("view.thumbnail", thumbnailArguments(state)), "VIEW_BUSY");
+    check(view.inspectionBusy(), "Busy refusal preserves the pending gesture");
+    view.cancel();
+    view.setTool(Viewport::Tool::Select);
+    window.hide();
+    state = content(client.invoke("view.describe", {}));
+    check(state["view"].toObject()["visible"] == false, "Hidden viewport reports unavailable");
+    failure(client.invoke("view.thumbnail", thumbnailArguments(state)), "VIEW_UNAVAILABLE");
+    check(content(client.invoke("model.summary", {}))["documentId"] == state["documentId"] &&
+              doc.isCurrentSnapshot(original) && encodeContainer(doc) == bytes,
+          "Hidden capture refusal leaves numerical tools and the model intact");
+    client.close();
+
+    QLocalSocket slow;
+    slow.setReadBufferSize(1);
+    slow.connectToServer(path);
+    check(QTest::qWaitFor([&] {
+        return slow.state() == QLocalSocket::ConnectedState && service->clientCount() == 1;
+    }), "Compact slow reader connected");
+    const auto list = QJsonDocument(rpc(1, "tools/list")).toJson(QJsonDocument::Compact) + '\n';
+    const auto flood = list.repeated(300);
+    check(slow.write(flood) == flood.size(), "Slow reader queues bounded input");
+    {
+        Client healthy(path);
+        check(content(healthy.invoke("model.summary", {}))["binding"] == "desktop",
+              "Backpressured compact peer does not block other connections");
+        healthy.close();
+    }
+    check(QTest::qWaitFor([&] { return service->clientCount() == 0; }, 8000),
+          "Stalled compact peer is reclaimed without draining its reply");
+    slow.abort();
+
+    Client replacement(path);
+    check(QTest::qWaitFor([&] { return service->clientCount() == 1; }),
+          "Compact replacement test attached");
+    const auto id = doc.identity();
+    window.openPath("examples/m4-room-study.sketchyup");
+    check(doc.identity() == id && !doc.owns(original), "Same file reopened with a new owner stamp");
+    check(!service->listening() && !QFile::exists(path) &&
+              QTest::qWaitFor([&] { return replacement.process.state() == QProcess::NotRunning; }),
+          "Reopening the same document revokes its compact listener and old connection");
+
+    service = std::make_unique<NativeMcpService>(view, path, false);
+    Client revoked(path);
+    check(QTest::qWaitFor([&] { return service->clientCount() == 1; }), "Revocation test attached");
+    service.reset();
+    check(!QFile::exists(path) &&
+              QTest::qWaitFor([&] { return revoked.process.state() == QProcess::NotRunning; }),
+          "Explicit revocation closes the socket and active connections");
+}
+
 int main(int argc, char **argv) {
     QSurfaceFormat format;
     format.setVersion(3, 3);
@@ -296,6 +493,7 @@ int main(int argc, char **argv) {
               }),
               "Reopening same identity closes old document session scope");
         check(window.isVisible(), "Scope replacement does not close window");
+        compactDesktop(window, files);
         std::cout << "Native MCP selection, scope, subscriptions, EOF and resource bounds passed; "
                      "platform="
                   << QGuiApplication::platformName().toStdString()

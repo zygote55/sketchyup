@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStringList>
 #include <QtEndian>
 #include <algorithm>
 #include <optional>
@@ -85,7 +86,32 @@ QJsonObject floors(const Document &doc, bool topology = true, bool components = 
         result["nextDefinitionId"] = QString::number(doc.nextDefinitionId());
         result["definitions"] = definitions;
     }
+    if (doc.wallGraph())
+        result["nextWallNodeId"] = QString::number(doc.nextWallNodeId());
     return result;
+}
+// Keep the additive tokens independent. Their order here is the native writer's order.
+QStringList additiveFeatures(const Document &doc) {
+    QStringList features;
+    if (doc.site() && doc.site()->geographic)
+        features.append("geographic-site-v1");
+    if (std::any_of(doc.materials().begin(), doc.materials().end(),
+                    [](const auto &entry) { return entry.second->textureSize.has_value(); }))
+        features.append("material-texture-size-v1");
+    if (std::any_of(doc.bodies().begin(), doc.bodies().end(), [](const auto &entry) {
+            return entry.second->terrain && entry.second->terrain->provenance.dem;
+        }))
+        features.append("terrain-dem-v1");
+    if (std::any_of(doc.bodies().begin(), doc.bodies().end(), [](const auto &entry) {
+            return entry.second->referenceImage && entry.second->referenceImage->georeference;
+        }))
+        features.append("reference-geo-v1");
+    if (const auto &graph = doc.wallGraph()) {
+        features.append("wall-graph-v1");
+        if (!graph->rules.empty())
+            features.append("wall-rules-v1");
+    }
+    return features;
 }
 } // namespace
 QByteArray encodeContainer(const Document &doc) {
@@ -94,19 +120,6 @@ QByteArray encodeContainer(const Document &doc) {
     const auto version = nativeDocumentVersionFor(doc);
     const bool drawingSheets = version >= 27, componentParameters = version >= 28,
                terrain = version >= 29, presentation = version >= 30, edgeStyles = version >= 31;
-    // Schemas 32 and 33 are independent: each feature is written only when the document has it.
-    const bool geographicSite = bool(doc.site() && doc.site()->geographic);
-    const bool textureSizes = std::any_of(
-        doc.materials().begin(), doc.materials().end(),
-        [](const auto &entry) { return entry.second->textureSize.has_value(); });
-    // Schema 34 (ADR 0181 §3.2): a terrain with a GeoTIFF source record.
-    const bool demTerrain = std::any_of(doc.bodies().begin(), doc.bodies().end(), [](const auto &entry) {
-        return entry.second->terrain && entry.second->terrain->provenance.dem;
-    });
-    // Schema 35 (R107.b2): a reference image with a georeference.
-    const bool referenceGeo = std::any_of(doc.bodies().begin(), doc.bodies().end(), [](const auto &entry) {
-        return entry.second->referenceImage && entry.second->referenceImage->georeference;
-    });
     const auto document = encodeDocument(doc, AssetStorage::External);
     QByteArray payload = document;
     QJsonArray chunks{QJsonObject{{"kind", "document"},
@@ -158,14 +171,8 @@ QByteArray encodeContainer(const Document &doc) {
         features.append("presentation-v1");
     if (edgeStyles)
         features.append("edge-styles-v1");
-    if (geographicSite)
-        features.append("geographic-site-v1");
-    if (textureSizes)
-        features.append("material-texture-size-v1");
-    if (demTerrain)
-        features.append("terrain-dem-v1");
-    if (referenceGeo)
-        features.append("reference-geo-v1");
+    for (const auto &feature : additiveFeatures(doc))
+        features.append(feature);
     const auto manifest =
         QJsonDocument(QJsonObject{{"documentId", QString::fromStdString(doc.identity())},
                                   {"epoch", "1"},
@@ -209,7 +216,11 @@ Document decodeContainer(const QByteArray &bytes) {
     std::set<QString> features;
     if (!manifest["requiredFeatures"].isArray())
         throw std::runtime_error("Missing required features");
-    for (const auto &value : manifest["requiredFeatures"].toArray())
+    const auto requiredFeatures = manifest["requiredFeatures"].toArray();
+    // Schema 31 has 30 required tokens, and schemas 32–37 add one each.
+    if (requiredFeatures.size() > 36)
+        throw std::runtime_error("Invalid required features");
+    for (const auto &value : requiredFeatures)
         if (!value.isString() || !features.insert(value.toString()).second)
             throw std::runtime_error("Invalid required features");
     // Schemas 32 and 33 add geographic-site-v1 (ADR 0181 §2.1) and material-texture-size-v1
@@ -221,11 +232,17 @@ Document decodeContainer(const QByteArray &bytes) {
     const bool demTerrain = features.contains("terrain-dem-v1");
     // Schema 35 (R107.b2): a georeferenced reference image, independent of the others.
     const bool referenceGeo = features.contains("reference-geo-v1");
+    const bool wallGraph = features.contains("wall-graph-v1");
+    const bool wallRules = features.contains("wall-rules-v1");
+    if (wallRules && !wallGraph)
+        throw std::runtime_error("Wall rules require the wall graph feature");
     auto schema31 = features;
     schema31.erase("geographic-site-v1");
     schema31.erase("material-texture-size-v1");
     schema31.erase("terrain-dem-v1");
     schema31.erase("reference-geo-v1");
+    schema31.erase("wall-graph-v1");
+    schema31.erase("wall-rules-v1");
     const bool edgeStyles = schema31 == std::set<QString>{"scene-v2",
                                                           "topology-v1",
                                                           "curves-v1",
@@ -256,7 +273,8 @@ Document decodeContainer(const QByteArray &bytes) {
                                                           "terrain-v1",
                                                           "presentation-v1",
                                                           "edge-styles-v1"};
-    if ((geographicSite || textureSizes || demTerrain || referenceGeo) && !edgeStyles)
+    if ((geographicSite || textureSizes || demTerrain || referenceGeo || wallGraph) &&
+        !edgeStyles)
         throw std::runtime_error("Invalid required features");
     const bool presentation = edgeStyles || features == std::set<QString>{"scene-v2",
                                                                           "topology-v1",
@@ -440,41 +458,44 @@ Document decodeContainer(const QByteArray &bytes) {
     fields(chunk, {"kind", "encoding", "offset", "bytes", "sha256"});
     const auto total = quint64(bytes.size() - 16 - length);
     const auto documentSize = integer(chunk["bytes"]);
+    const int documentVersion = wallRules              ? nativeWallRulesDocumentVersion
+                                : wallGraph            ? nativeWallGraphDocumentVersion
+                                : referenceGeo         ? nativeReferenceGeoDocumentVersion
+                                : demTerrain           ? nativeDemTerrainDocumentVersion
+                                : textureSizes         ? nativeMaterialTextureSizeDocumentVersion
+                                : geographicSite       ? nativeGeographicSiteDocumentVersion
+                                : edgeStyles           ? 31
+                                : presentation         ? 30
+                                : terrain              ? 29
+                                : componentParameters  ? 28
+                                : drawingSheets        ? 27
+                                : instancedPlacements  ? 26
+                                : displayPrecision     ? 25
+                                : referenceImages      ? 24
+                                : solarStudy           ? 23
+                                : editableText         ? 22
+                                : annotations          ? 21
+                                : sectionScenes        ? 20
+                                : sections             ? 19
+                                : savedScenes          ? 18
+                                : modelStyle           ? 17
+                                : textureMapping       ? 16
+                                : hostedComponents     ? 15
+                                : componentGlue        ? 14
+                                : edgeAppearance       ? 13
+                                : displayUnits         ? 12
+                                : assets               ? 11
+                                : materials            ? 10
+                                : tags                 ? 9
+                                : components           ? 8
+                                : faceColors           ? 7
+                                : groups               ? 6
+                                : guides               ? 5
+                                : curves               ? 4
+                                : topology             ? 3
+                                                       : 2;
     if (chunk["kind"] != "document" ||
-        chunk["encoding"] != (referenceGeo          ? "json-v35"
-                              : demTerrain            ? "json-v34"
-                              : textureSizes        ? "json-v33"
-                              : geographicSite      ? "json-v32"
-                              : edgeStyles          ? "json-v31"
-                              : presentation        ? "json-v30"
-                              : terrain             ? "json-v29"
-                              : componentParameters ? "json-v28"
-                              : drawingSheets       ? "json-v27"
-                              : instancedPlacements ? "json-v26"
-                              : displayPrecision    ? "json-v25"
-                              : referenceImages     ? "json-v24"
-                              : solarStudy          ? "json-v23"
-                              : editableText        ? "json-v22"
-                              : annotations         ? "json-v21"
-                              : sectionScenes       ? "json-v20"
-                              : sections            ? "json-v19"
-                              : savedScenes         ? "json-v18"
-                              : modelStyle          ? "json-v17"
-                              : textureMapping      ? "json-v16"
-                              : hostedComponents    ? "json-v15"
-                              : componentGlue       ? "json-v14"
-                              : edgeAppearance      ? "json-v13"
-                              : displayUnits        ? "json-v12"
-                              : assets              ? "json-v11"
-                              : materials           ? "json-v10"
-                              : tags                ? "json-v9"
-                              : components          ? "json-v8"
-                              : faceColors          ? "json-v7"
-                              : groups              ? "json-v6"
-                              : guides              ? "json-v5"
-                              : curves              ? "json-v4"
-                              : topology            ? "json-v3"
-                                                    : "json-v2") ||
+        chunk["encoding"] != QString("json-v%1").arg(documentVersion) ||
         integer(chunk["offset"]) != 0 || documentSize > documentLimit || documentSize > total)
         throw std::runtime_error("Invalid document chunk range or encoding");
     const auto payload = bytes.mid(16 + length, documentSize);
@@ -521,47 +542,26 @@ Document decodeContainer(const QByteArray &bytes) {
     QJsonParseError payloadError;
     const auto parsedPayload = QJsonDocument::fromJson(payload, &payloadError);
     const auto payloadTree = parsedPayload.object();
-    if (payloadTree["version"] != (referenceGeo          ? 35
-                                   : demTerrain            ? 34
-                                   : textureSizes        ? 33
-                                   : geographicSite      ? 32
-                                   : edgeStyles          ? 31
-                                   : presentation        ? 30
-                                   : terrain             ? 29
-                                   : componentParameters ? 28
-                                   : drawingSheets       ? 27
-                                   : instancedPlacements ? 26
-                                   : displayPrecision    ? 25
-                                   : referenceImages     ? 24
-                                   : solarStudy          ? 23
-                                   : editableText        ? 22
-                                   : annotations         ? 21
-                                   : sectionScenes       ? 20
-                                   : sections            ? 19
-                                   : savedScenes         ? 18
-                                   : modelStyle          ? 17
-                                   : textureMapping      ? 16
-                                   : hostedComponents    ? 15
-                                   : componentGlue       ? 14
-                                   : edgeAppearance      ? 13
-                                   : displayUnits        ? 12
-                                   : assets              ? 11
-                                   : materials           ? 10
-                                   : tags                ? 9
-                                   : components          ? 8
-                                   : faceColors          ? 7
-                                   : groups              ? 6
-                                   : guides              ? 5
-                                   : curves              ? 4
-                                   : topology            ? 3
-                                                         : 2))
+    if (payloadError.error != QJsonParseError::NoError || !parsedPayload.isObject())
+        throw std::runtime_error("Invalid JSON document");
+    if (payloadTree["version"] != documentVersion)
         throw std::runtime_error("Document chunk encoding mismatch");
     if (assets && payloadTree["assetStorage"] != "external")
         throw std::runtime_error("Packaged document requires external asset chunks");
-    if (payloadError.error != QJsonParseError::NoError || !parsedPayload.isObject())
-        throw std::runtime_error("Invalid JSON document");
+    const auto allocatorFloors = manifest["allocatorFloors"].toObject();
+    if (allocatorFloors.contains("nextWallNodeId") != wallGraph ||
+        (wallGraph && allocatorFloors["nextWallNodeId"] !=
+                          payloadTree["wallGraph"].toObject()["nextNodeId"]))
+        throw std::runtime_error("Container wall node allocator disagrees with document");
     auto doc = document_io_detail::decodeParsedDocument(payloadTree, payload.size(), assetPayloads,
-                                                        terrainMesh ? &*terrainMesh : nullptr);
+                                                       terrainMesh ? &*terrainMesh : nullptr);
+    if (edgeStyles) {
+        auto expectedFeatures = schema31;
+        const auto additions = additiveFeatures(doc);
+        expectedFeatures.insert(additions.begin(), additions.end());
+        if (features != expectedFeatures)
+            throw std::runtime_error("Container required features disagree with document");
+    }
     if (assets && manifest["assets"] != assetManifest(doc))
         throw std::runtime_error("Asset manifest disagrees with document");
     if (manifest["documentId"] != QString::fromStdString(doc.identity()) ||

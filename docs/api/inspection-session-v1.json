@@ -1521,7 +1521,8 @@
               "geometry",
               "group",
               "component",
-              "reference_image"
+              "reference_image",
+              "terrain"
             ],
             "type": "string"
           },
@@ -2521,6 +2522,71 @@
       "sideEffects": "none"
     },
     {
+      "name": "geometry.clearance",
+      "paged": true,
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "apiVersion": {
+            "const": 1
+          },
+          "bodies": {
+            "items": {
+              "maxLength": 20,
+              "pattern": "^[1-9][0-9]*$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 2,
+            "type": "array"
+          },
+          "cursor": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "documentId": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pairBudget": {
+            "default": 128,
+            "maximum": 128,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "const": "geometry.clearance"
+          },
+          "snapshotId": {
+            "description": "Opaque snapshot identifier returned by snapshot.begin",
+            "maxLength": 36,
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodies",
+          "apiVersion",
+          "documentId",
+          "expectedRevision",
+          "query"
+        ],
+        "type": "object"
+      },
+      "requiresRevision": true,
+      "sideEffects": "none"
+    },
+    {
       "name": "measure.entity",
       "paged": false,
       "parameters": {
@@ -3105,6 +3171,42 @@
           "request": {
             "additionalProperties": false,
             "properties": {
+              "architecture": {
+                "additionalProperties": false,
+                "properties": {
+                  "openings": {
+                    "items": {
+                      "maxLength": 20,
+                      "pattern": "^[1-9][0-9]*$",
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "rooms": {
+                    "items": {
+                      "maxLength": 24576,
+                      "type": "string"
+                    },
+                    "maxItems": 128,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "walls": {
+                    "items": {
+                      "maxLength": 20,
+                      "pattern": "^[1-9][0-9]*$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "minItems": 0,
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
               "filters": {
                 "additionalProperties": false,
                 "properties": {
@@ -3173,11 +3275,12 @@
                       "enum": [
                         "counts",
                         "areas",
-                        "volumes"
+                        "volumes",
+                        "architecture"
                       ],
                       "type": "string"
                     },
-                    "maxItems": 3,
+                    "maxItems": 4,
                     "minItems": 1,
                     "type": "array"
                   }
@@ -3208,6 +3311,360 @@
         },
         "required": [
           "request",
+          "apiVersion",
+          "documentId",
+          "expectedRevision",
+          "query"
+        ],
+        "type": "object"
+      },
+      "requiresRevision": true,
+      "sideEffects": "none"
+    },
+    {
+      "name": "terrain.inspect_source",
+      "paged": false,
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "apiVersion": {
+            "const": 1
+          },
+          "chordTolerance": {
+            "description": "DXF arc chord tolerance in metres; default 0.05",
+            "maximum": 100,
+            "minimum": 1e-06,
+            "type": "number"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "description": "Column preset",
+                "enum": [
+                  "PNEZD",
+                  "PENZD",
+                  "ENZ",
+                  "XYZ"
+                ],
+                "type": "string"
+              },
+              {
+                "items": {
+                  "description": "Meaning of one point-file column",
+                  "enum": [
+                    "point",
+                    "easting",
+                    "northing",
+                    "elevation",
+                    "description",
+                    "ignore"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              }
+            ]
+          },
+          "crs": {
+            "description": "Informational CRS label for a new site origin",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "data": {
+            "description": "Canonical base64 of the source file within the 16 KiB query budget",
+            "maxLength": 16384,
+            "type": "string"
+          },
+          "delimiter": {
+            "description": "Point-file delimiter; detected when omitted",
+            "enum": [
+              "comma",
+              "tab",
+              "semicolon",
+              "whitespace"
+            ],
+            "type": "string"
+          },
+          "documentId": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "flatMode": {
+            "description": "Flat-triangle handling; default flip",
+            "enum": [
+              "flip",
+              "reportOnly"
+            ],
+            "type": "string"
+          },
+          "format": {
+            "description": "DXF terrain mode or a CSV/XYZ/PNEZD point file",
+            "enum": [
+              "dxf",
+              "points"
+            ],
+            "type": "string"
+          },
+          "header": {
+            "description": "Whether the first data line is a header; detected when omitted",
+            "type": "boolean"
+          },
+          "maxEdgeLength": {
+            "maximum": 2000000,
+            "minimum": 0.001,
+            "type": "number"
+          },
+          "origin": {
+            "additionalProperties": false,
+            "description": "Explicit site origin in metres; default: the proposed origin, or the document's",
+            "properties": {
+              "easting": {
+                "maximum": 100000000,
+                "minimum": -100000000,
+                "type": "number"
+              },
+              "elevation": {
+                "maximum": 100000000,
+                "minimum": -100000000,
+                "type": "number"
+              },
+              "northing": {
+                "maximum": 100000000,
+                "minimum": -100000000,
+                "type": "number"
+              }
+            },
+            "required": [
+              "easting",
+              "northing"
+            ],
+            "type": "object"
+          },
+          "query": {
+            "const": "terrain.inspect_source"
+          },
+          "roles": {
+            "additionalProperties": {
+              "description": "Role of a DXF layer or point description code",
+              "enum": [
+                "auto",
+                "contour",
+                "breakline",
+                "boundary",
+                "hole",
+                "ground",
+                "ignore"
+              ],
+              "type": "string"
+            },
+            "maxProperties": 1024,
+            "propertyNames": {
+              "maxLength": 256
+            },
+            "type": "object"
+          },
+          "snapshotId": {
+            "description": "Opaque snapshot identifier returned by snapshot.begin",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "sourceName": {
+            "description": "Source file name for the provenance",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "steinerFill": {
+            "type": "boolean"
+          },
+          "units": {
+            "description": "Source unit; required for point files and unitless DXF; usft is the US survey foot (1200/3937 m); header follows $INSUNITS",
+            "enum": [
+              "mm",
+              "cm",
+              "m",
+              "in",
+              "ft",
+              "usft",
+              "header"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "format",
+          "apiVersion",
+          "documentId",
+          "expectedRevision",
+          "query"
+        ],
+        "type": "object"
+      },
+      "requiresRevision": true,
+      "sideEffects": "none"
+    },
+    {
+      "name": "document.unused_records",
+      "paged": true,
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "apiVersion": {
+            "const": 1
+          },
+          "assets": {
+            "default": true,
+            "type": "boolean"
+          },
+          "cursor": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "definitions": {
+            "default": true,
+            "type": "boolean"
+          },
+          "documentId": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "materials": {
+            "default": true,
+            "type": "boolean"
+          },
+          "query": {
+            "const": "document.unused_records"
+          },
+          "snapshotId": {
+            "description": "Opaque snapshot identifier returned by snapshot.begin",
+            "maxLength": 36,
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiVersion",
+          "documentId",
+          "expectedRevision",
+          "query"
+        ],
+        "type": "object"
+      },
+      "requiresRevision": true,
+      "sideEffects": "none"
+    },
+    {
+      "name": "document.inventory",
+      "paged": true,
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "apiVersion": {
+            "const": 1
+          },
+          "cursor": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "documentId": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "tag",
+              "material",
+              "definition",
+              "camera_path",
+              "render_preset"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "const": "document.inventory"
+          },
+          "snapshotId": {
+            "description": "Opaque snapshot identifier returned by snapshot.begin",
+            "maxLength": 36,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "apiVersion",
+          "documentId",
+          "expectedRevision",
+          "query"
+        ],
+        "type": "object"
+      },
+      "requiresRevision": true,
+      "sideEffects": "none"
+    },
+    {
+      "name": "entity.resolve_body",
+      "paged": false,
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "apiVersion": {
+            "const": 1
+          },
+          "body": {
+            "maxLength": 20,
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "documentId": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "query": {
+            "const": "entity.resolve_body"
+          },
+          "snapshotId": {
+            "description": "Opaque snapshot identifier returned by snapshot.begin",
+            "maxLength": 36,
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
           "apiVersion",
           "documentId",
           "expectedRevision",
@@ -3311,7 +3768,7 @@
   },
   "status": "experimental",
   "tolerance": 1e-07,
-  "transport": "Shared session API exposed by the headless CLI; MCP adapter remains R043",
+  "transport": "Headless JSON-lines session and stdio MCP inspection",
   "units": "m",
   "up": "Z",
   "viewCapture": false

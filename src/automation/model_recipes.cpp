@@ -149,6 +149,7 @@ ModelRecipeResult room(Document &doc, const QJsonObject &command) {
                                .toArray()[0]
                                .toObject();
     const auto definition = component["definition"].toString();
+    build.run({{"command", "scene.rename"}, {"body", id(first)}, {"name", "Window A"}});
     Transform firstPlacement;
     firstPlacement.m[12] = w / 4;
     firstPlacement.m[14] = sill;

@@ -25,6 +25,7 @@ class OutcomeStore {
     enum class Phase { BeforeWrite, AfterWrite, AfterFileSync, AfterRename, AfterDirectorySync };
     using Fault = std::function<void(Phase)>;
     using Now = std::function<QDateTime()>;
+    using BeforeBeginWrite = std::function<void(const QString &, const QString &)>;
     struct Limits {
         size_t outcomes{10000};
         size_t bytes{outcomeStoreBytes};
@@ -37,14 +38,23 @@ class OutcomeStore {
     OutcomeStore &operator=(const OutcomeStore &) = delete;
     // Server-issued monotonic identities prevent expired/unknown retries from
     // being interpreted as new work. Begin itself never modifies a document.
-    QJsonObject begin(const Document &base, const QString &payloadHash, int ttlSeconds = 60);
+    QJsonObject begin(const Document &base, const QString &payloadHash, int ttlSeconds = 60,
+                      const BeforeBeginWrite &beforeWrite = {});
     QJsonObject lookup(const QString &requestId, const QString &payloadHash) const;
     QJsonObject abort(const QString &requestId, const QString &payloadHash, const QString &reason);
     QJsonObject commit(const QString &requestId, const QString &payloadHash, const Document &before,
-                       const Document &after, const QJsonObject &result);
+                       const Document &after, const QJsonObject &result,
+                       const std::function<void()> &beforeExpiryAbort = {});
     // Reread and durably synchronize a complete validated checkpoint after an
     // uncertain replacement. No commands or model operations are replayed here.
     void reconcile();
+    // Observe an identity without synchronizing an uncertain checkpoint.
+    QJsonObject lookupScoped(const QString &requestId, const QString &payloadHash) const;
+    // Synchronize only a retained, matching commit or abort. A verified pending
+    // commit is retired; a verified pending abort is retried with its original reason.
+    QJsonObject reconcileScoped(const QString &requestId, const QString &payloadHash);
+    QJsonObject reconcileNative(const QString &requestId, const QString &payloadHash,
+                                const QString &abortReason, bool allowAbsent);
     bool uncertain() const;
     QByteArray latestBefore() const;
     QByteArray latestAfter() const;
@@ -54,6 +64,8 @@ class OutcomeStore {
     std::vector<QJsonObject> pendingRequests() const;
 
   private:
+    QJsonObject reconcileScoped(const QString &requestId, const QString &payloadHash,
+                                const QString &abortReason, bool allowAbsent, bool native);
     struct State;
     std::unique_ptr<State> state_;
 };

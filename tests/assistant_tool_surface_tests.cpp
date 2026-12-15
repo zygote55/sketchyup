@@ -18,10 +18,13 @@
 #include "automation/mcp.hpp"
 #include "integrations/openai_provider.hpp"
 #include "terrain_import_fixtures.hpp"
+#include "core/wall_commands.hpp"
+#include "wall_opening_fixture.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
+#include <QTemporaryDir>
 #include <cmath>
 #include <iostream>
 #include <optional>
@@ -45,13 +48,13 @@ std::vector<ToolSurface> surfaces() {
     QStringList every;
     for (const auto &entry : commandCatalog()) {
         const auto name = entry.toObject()["name"].toString();
-        // Drawing-sheet, component parameter, site, terrain, camera path, render preset, style and
-        // catalog commands are never assistant-authorizable (ADR 0164, ADR 0165 §6, ADR 0168 §5,
-        // ADR 0173 §7, ADR 0174 decision 9 and section 7).
+        // Drawing-sheet, component parameter, site, terrain, camera path, render preset, style,
+        // catalog, placement layout and clearance assertion commands are outside this surface.
         if (!name.startsWith("drawing_") && !name.startsWith("component_parameter") &&
             !name.startsWith("site.") && !name.startsWith("terrain.") &&
             !name.startsWith("camera_path.") && !name.startsWith("render_preset.") &&
-            !name.startsWith("style.") && !name.startsWith("catalog."))
+            !name.startsWith("wall.") && !name.startsWith("style.") && !name.startsWith("catalog.") &&
+            !name.startsWith("layout.") && name != "assert.clearance")
             every.append(name);
     }
     return {{"inspection-only", {}, false},
@@ -128,6 +131,117 @@ bool isPresentation(const QString &name) {
     return name.startsWith("camera_path.") || name.startsWith("render_preset.") ||
            name.startsWith("presentation.");
 }
+void testSharedDispatch() {
+    QTemporaryDir files;
+    check(files.isValid(), "Create the assistant session fixture directory");
+    AutomationSession session({{}, files.path() + "/model.sketchyup", files.path() + "/outcomes",
+                               true});
+    const auto state = session.execute({{"apiVersion", 1}, {"operation", "session.describe"}});
+    const QJsonObject scope{{"apiVersion", 1}, {"documentId", state["documentId"]}};
+    auto query = [&](const QString &name, QJsonObject request = {}) {
+        request["apiVersion"] = 1;
+        request["documentId"] = state["documentId"];
+        request["expectedRevision"] = state["revision"];
+        request["query"] = name;
+        return request;
+    };
+    AssistantTask::Options options;
+    options.prompt = "Inspect the model and check for unused records.";
+    options.provider = "fixture";
+    options.model = "fixture";
+    options.allowedCommands = {"document.purge_unused"};
+
+    const auto describe = query("document.describe");
+    const auto inventory = query("document.inventory", {{"kind", "tag"}});
+    const auto terrain = query("entities.query", {{"kind", "terrain"}});
+    for (const auto &request : {inventory, terrain})
+        check(session.execute(request)["data"].isObject(), "Headless accepts external inspection");
+
+    int backendCalls{};
+    const AssistantBackend backend{[&](const QJsonObject &request) {
+                                       ++backendCalls;
+                                       return session.execute(request);
+                                   },
+                                   [&] { return state; }};
+    auto rejectContext = [](auto &backend, const AssistantTask::Options &options) {
+        try {
+            AssistantTask task(backend, options);
+            check(false, "External context must be rejected");
+        } catch (const InspectionError &error) {
+            check(error.code() == "INVALID_REQUEST", error.what());
+        }
+    };
+    for (const auto &request : {inventory, terrain}) {
+        options.context = {describe, request};
+        rejectContext(backend, options);
+        check(backendCalls == 0, "Validate all context before dispatching any query");
+        rejectContext(session, options);
+    }
+    options.context = {describe};
+
+    auto tool = [](AssistantTask &task, const QString &name, const QJsonObject &arguments,
+                   const QString &errorCode = {}) {
+        const auto request = task.nextRequest();
+        check(bool(request), "Assistant provider request");
+        AssistantReply reply;
+        reply.calls.push_back({request->value("attemptId").toString(), name, arguments});
+        reply.inputTokens = 10;
+        reply.outputTokens = 5;
+        check(task.accept(request->value("attemptId").toString(), reply), "Provider reply accepted");
+        const auto message = task.transcript().last().toObject();
+        const auto data = message["data"].toObject();
+        check(message["isError"].toBool() == !errorCode.isEmpty() &&
+                  (errorCode.isEmpty() || data["code"] == errorCode),
+              QJsonDocument(message).toJson(QJsonDocument::Compact).toStdString());
+        return data;
+    };
+    {
+        AssistantTask task(backend, options);
+        check(backendCalls == 1, "Dispatch valid Shared context");
+        tool(task, "document.inventory", inventory, "UNSUPPORTED_CAPABILITY");
+        tool(task, "entities.query", terrain, "INVALID_REQUEST");
+        auto inspect = scope;
+        inspect["operation"] = "transaction.inspect";
+        inspect["transactionId"] = "00000000-0000-0000-0000-000000000001";
+        for (const auto &nested : {inventory, terrain}) {
+            inspect["request"] = nested;
+            tool(task, "transaction.inspect", inspect, "INVALID_REQUEST");
+        }
+        check(backendCalls == 1, "Reject external provider requests before backend dispatch");
+    }
+    {
+        AssistantTask task(session, options);
+        const auto entities = tool(task, "entities.query", query("entities.query"));
+        check(entities["data"].isObject(), "Session-backed assistant accepts Shared queries");
+        auto begin = scope;
+        begin["operation"] = "transaction.begin";
+        begin["expectedRevision"] = state["revision"];
+        const auto draft = tool(task, "transaction.begin", begin)["transactionId"].toString();
+        check(!draft.isEmpty(), "Assistant creates a private session draft");
+        auto apply = scope;
+        apply["operation"] = "transaction.apply";
+        apply["transactionId"] = draft;
+        apply["expectedVersion"] = 0;
+        apply["operationId"] = "purge-check";
+        apply["commands"] =
+            QJsonArray{QJsonObject{{"command", "document.purge_unused"}, {"dryRun", true}}};
+        try {
+            session.execute(apply);
+            check(false, "Headless dispatch must direct dry-run purge to the read-only query");
+        } catch (const InspectionError &error) {
+            check(error.code() == "INVALID_OPERATION" &&
+                      QString::fromUtf8(error.what()).contains("document.unused_records"),
+                  error.what());
+        }
+        const auto result = tool(task, "transaction.apply", apply, "INVALID_OPERATION");
+        check(!result["message"].toString().contains("document.unused_records"),
+              "Shared no-edit refusal must not recommend an unavailable external query");
+        check(session.execute({{"apiVersion", 1}, {"operation", "transaction.describe"},
+                               {"documentId", state["documentId"]}, {"transactionId", draft}})
+                      ["stageVersion"] == 0,
+              "A dry run never advances the assistant draft");
+    }
+}
 } // namespace
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -170,7 +284,8 @@ int main(int argc, char **argv) {
                        .contains("edgeStroke"),
                   name + ": assistant sees the edge stroke");
             for (const auto &entry : found)
-                check(!isDrawing(entry) &&
+                check(!isDrawing(entry) && !entry.startsWith("wall.") && !entry.startsWith("layout.") &&
+                          entry != "assert.clearance" &&
                           (!isSiteOrTerrain(entry) || terrainVisible.contains(entry)) &&
                           (!isPresentation(entry) || presentationVisible.contains(entry)),
                       name + ": assistant sees " + entry.toStdString());
@@ -202,6 +317,59 @@ int main(int argc, char **argv) {
                           QJsonDocument(QJsonObject{{"actual", actual[key]}})
                               .toJson(QJsonDocument::Compact)
                               .toStdString());
+        }
+        testSharedDispatch();
+        for (const auto *command : {"layout.align", "layout.distribute", "assert.clearance"}) {
+            try {
+                firstRequest({"placement", {command}, false});
+                check(false, std::string("Authorization must be rejected: ") + command);
+            } catch (const InspectionError &error) {
+                check(error.code() == "UNSUPPORTED_CAPABILITY", error.what());
+            }
+        }
+        {
+            AssistantTask::Options options;
+            options.prompt = "Check the gap.";
+            options.provider = options.model = "fixture";
+            options.allowedCommands = {"geometry.face"};
+            int calls{};
+            AssistantBackend backend{[&](const QJsonObject &) {
+                                         ++calls;
+                                         return QJsonObject{};
+                                     },
+                                     [] { return QJsonObject{{"documentId", "doc"}, {"revision", "1"}}; }};
+            const QJsonObject query{{"apiVersion", 1}, {"documentId", "doc"},
+                                    {"expectedRevision", "1"}, {"query", clearanceInspectionQuery},
+                                    {"bodies", QJsonArray{"1", "2"}}};
+            options.context = {query};
+            try {
+                AssistantTask task(backend, options);
+                check(false, "Clearance context must be denied");
+            } catch (const InspectionError &error) {
+                check(error.code() == "INVALID_REQUEST", error.what());
+            }
+            options.context = {};
+            AssistantTask task(backend, options);
+            const QJsonObject nested{{"apiVersion", 1}, {"documentId", "doc"},
+                                     {"operation", "transaction.inspect"},
+                                     {"transactionId", "00000000-0000-0000-0000-000000000001"},
+                                     {"request", query}};
+            for (bool direct : {true, false}) {
+                const auto request = task.nextRequest();
+                check(bool(request), "Assistant request available");
+                AssistantReply reply;
+                reply.calls.push_back({direct ? "1" : "2",
+                                       direct ? clearanceInspectionQuery : "transaction.inspect",
+                                       direct ? query : nested});
+                reply.inputTokens = 10;
+                reply.outputTokens = 5;
+                check(task.accept(request->value("attemptId").toString(), reply), "Reply accepted");
+                const auto message = task.transcript().last().toObject();
+                check(calls == 0 && message["isError"] == true &&
+                          message["data"].toObject()["code"] ==
+                              (direct ? "UNSUPPORTED_CAPABILITY" : "INVALID_REQUEST"),
+                      "Clearance must be rejected before assistant dispatch");
+            }
         }
         // 3. Drawing commands cannot be authorized for, or called by, an assistant task.
         {
@@ -262,6 +430,8 @@ int main(int argc, char **argv) {
                                         "drawing_item.create", "drawing_view.accept"})
                 check(nested.contains(command),
                       std::string("MCP transaction.apply accepts ") + command);
+            check(nested.contains("assert.clearance"),
+                  "MCP transaction.apply accepts assert.clearance");
             // MCP exposes every site and terrain query and command (ADR 0168 decision 10).
             for (const auto *query : {"site.describe", "site.convert", "terrain.describe",
                                       "terrain.elevation_at"})
@@ -287,6 +457,56 @@ int main(int argc, char **argv) {
                              .toJson(QJsonDocument::Compact)
                              .count("textureSize");
             check(sized >= 2, "MCP material.create and material.edit accept the texture size");
+        }
+        {
+            QStringList exposed;
+            for (const auto &tool : mcpToolCatalog())
+                discriminators(tool.toObject()["inputSchema"], exposed);
+            for (const auto *command : {"wall.create", "wall.move_node", "wall.detach_end", "wall.slide",
+                                        "wall.opening.set", "wall.opening.detach", "wall.opening.delete",
+                                        "wall.rule.fixed", "wall.rule.spacing", "wall.rule.release"}) {
+                check(exposed.contains(command), std::string("MCP command missing: ") + command);
+                try {
+                    firstRequest({"walls", {command}, false});
+                    check(false, std::string("Unexpected assistant authorization: ") + command);
+                } catch (const InspectionError &error) {
+                    check(error.code() == "UNSUPPORTED_CAPABILITY", error.what());
+                }
+            }
+            Document doc;
+            const auto wall = createWall(doc, WallPointNode{0, 0}, WallPointNode{6, 0}, .2);
+            const auto fixture = test::createWallOpeningFixture(doc);
+            setWallOpening(doc, fixture.window,
+                           {wall, WallSide::Left, WallOpeningKind::Window, 3, 1, 1, 1.2});
+            const auto document = QString::fromStdString(doc.identity());
+            const auto revision = QString::number(doc.revision());
+            AssistantTask::Options options;
+            options.provider = options.model = "fixture";
+            options.prompt = "Inspect the model";
+            for (const auto *query : {"document.describe", "entities.query"})
+                options.context.append(QJsonObject{{"apiVersion", 1}, {"documentId", document},
+                                                    {"expectedRevision", revision}, {"query", query}});
+            int calls = 0;
+            AssistantTask task(AssistantBackend{
+                [&](const QJsonObject &request) {
+                    ++calls;
+                    return inspectDocument(doc, request);
+                },
+                [&] { return QJsonObject{{"documentId", document}, {"revision", revision}}; }}, options);
+            const auto first = task.nextRequest();
+            check(first && calls == 2, "Read wall document and entities for context");
+            const auto context = QJsonDocument(first->value("messages").toArray()).toJson();
+            check(context.contains("Wall 1") && !context.contains("wallGraph") &&
+                      !context.contains("wallOpening") && !context.contains("\"wall\""),
+                  "Assistant receives ordinary summaries without authored wall bindings");
+            AssistantReply reply;
+            reply.calls.push_back({"1", "wall.slide", {{"wall", "1"}, {"distance", 1}}});
+            reply.inputTokens = reply.outputTokens = 5;
+            check(task.accept(first->value("attemptId").toString(), reply), "Wall call received");
+            const auto next = task.nextRequest();
+            check(next && calls == 2 && QJsonDocument(next->value("messages").toArray())
+                                          .toJson().contains("UNSUPPORTED_CAPABILITY"),
+                  "Refuse an unadvertised wall command before backend dispatch");
         }
         // 5. Site and terrain commands cannot be authorized for an assistant task, and the
         // hidden query site.convert is rejected without reaching the document.

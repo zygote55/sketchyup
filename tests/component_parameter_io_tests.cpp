@@ -355,10 +355,12 @@ int main(int argc, char **argv) {
         // the site origin, ADR 0168; 30 adds camera paths and presets, ADR 0173; 31 adds
         // an edge stroke on the style, ADR 0174; 32 adds a geographic site record, ADR 0181;
         // 33 adds a material texture size, ADR 0174 section 3; 34 adds a GeoTIFF terrain source
-        // record, ADR 0181 section 3.2; 35 adds a georeferenced reference image, R107.b2); parameter-free
+        // record, ADR 0181 section 3.2; 35 adds a georeferenced reference image, R107.b2;
+        // 36 adds a wall graph, 37 adds its driving dimensions). Parameter-free
         // content stays 27 or 26.
         static_assert(
-            nativeDocumentVersion == 35 && nativeDemTerrainDocumentVersion == 34 &&
+            nativeDocumentVersion == 37 && nativeWallGraphDocumentVersion == 36 &&
+            nativeDemTerrainDocumentVersion == 34 &&
             nativeReferenceGeoDocumentVersion == 35 &&
             nativeEdgeStylesDocumentVersion == 31 &&
             nativePresentationDocumentVersion == 30 && nativeTerrainDocumentVersion == 29 &&

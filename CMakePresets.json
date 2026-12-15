@@ -19,6 +19,18 @@
       }
     },
     {
+      "name": "cli-only",
+      "inherits": "dev",
+      "displayName": "Command-line tools and MCP without the desktop",
+      "binaryDir": "${sourceDir}/build/cli-only",
+      "cacheVariables": {
+        "SKETCHYUP_BUILD_DESKTOP": "OFF",
+        "SKETCHYUP_BUILD_CLI": "ON",
+        "SKETCHYUP_BUILD_IFC": "OFF",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
       "name": "sanitize",
       "inherits": "headless",
       "binaryDir": "${sourceDir}/build/sanitize",
@@ -99,6 +111,24 @@
     {
       "name": "headless",
       "configurePreset": "headless"
+    },
+    {
+      "name": "cli-only",
+      "configurePreset": "cli-only",
+      "targets": [
+        "agent_evaluation_history",
+        "compact_targets_tests",
+        "preview_projection_tests",
+        "preview_worker_tests",
+        "pdf_worker_tests",
+        "proposal_comparison_tests",
+        "compact_export_tests",
+        "native_proposal_tests",
+        "compact_steps_tests",
+        "sketchyup_assemblies",
+        "sketchyup-extension-worker",
+        "sketchyup-skp-worker"
+      ]
     },
     {
       "name": "sanitize",
@@ -184,6 +214,21 @@
       "configurePreset": "headless",
       "output": {
         "outputOnFailure": true
+      }
+    },
+    {
+      "name": "cli-only",
+      "configurePreset": "cli-only",
+      "filter": {
+        "include": {
+          "name": "^(agent_evaluation_matched_v1|agent_evaluation_matched_regressions_v1|compact_mcp|compact_render|compact_artifacts|compact_export|native_proposal|proposal_comparison|pdf_worker|pdf_worker_real|preview_projection|preview_worker|preview_worker_real|compact_targets|compact_steps|compact_drafts|installed_modeling|python_client|external_inspection|mcp_generated_contract|mcp_connection_tools|optional_capabilities)$"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {

@@ -4,6 +4,7 @@
 #include "automation/presentation_commands.hpp"
 #include "automation/style_commands.hpp"
 #include "automation/catalog_commands.hpp"
+#include "automation/compact_steps.hpp"
 #include "automation/component_scope.hpp"
 #include "automation/drawing_sheet_commands.hpp"
 #include "automation/entity_info.hpp"
@@ -35,12 +36,14 @@
 #include "core/groups.hpp"
 #include "core/intersection_edit.hpp"
 #include "core/materials.hpp"
+#include "core/placement_layout.hpp"
 #include "core/profile_sweep.hpp"
 #include "core/selection.hpp"
 #include "core/solid_boolean.hpp"
 #include "core/tags.hpp"
 #include "core/transform_selection.hpp"
 #include "core/unused.hpp"
+#include "core/wall_commands.hpp"
 #include "geometry/constraints.hpp"
 #include "geometry/drawing.hpp"
 #include "geometry/inference.hpp"
@@ -52,6 +55,7 @@
 #include "io/model_style_io.hpp"
 #include "io/native_limits.hpp"
 #include "io/solar_io.hpp"
+#include <QJsonDocument>
 #include <QString>
 #include <algorithm>
 #include <numbers>
@@ -59,6 +63,10 @@
 #include <stdexcept>
 namespace sketchy {
 namespace {
+bool isLayoutCommand(const QString &name) {
+    return name == "layout.align" || name == "layout.distribute";
+}
+
 QJsonArray array(const QJsonValue &value) {
     if (!value.isArray())
         throw std::runtime_error("Expected array");
@@ -86,6 +94,119 @@ void fields(const QJsonObject &object, std::initializer_list<QString> allowed) {
     for (auto it = object.begin(); it != object.end(); ++it)
         if (std::find(allowed.begin(), allowed.end(), it.key()) == allowed.end())
             throw std::runtime_error(("Unknown field: " + it.key()).toStdString());
+}
+WallPointNode wallPoint(const QJsonValue &value) {
+    const auto position = value.toObject();
+    fields(position, {"x", "y"});
+    return {number(position["x"]), number(position["y"])};
+}
+WallNode wallNode(const QJsonValue &value) {
+    const auto position = value.toObject();
+    if (position.contains("carrier")) {
+        fields(position, {"carrier", "station"});
+        return WallTeeNode{id(position["carrier"]), number(position["station"])};
+    }
+    return wallPoint(value);
+}
+WallEndpoint wallEndpoint(const QJsonValue &value) {
+    if (value.isString())
+        return id(value);
+    return std::visit([](auto position) -> WallEndpoint { return position; }, wallNode(value));
+}
+bool wallOption(const QJsonValue &value, const char *first, const char *second) {
+    if (value == first)
+        return true;
+    if (value == second)
+        return false;
+    throw std::runtime_error("Invalid wall command option");
+}
+ChangeReport executeWallCommand(Document &doc, const QString &name, const QJsonObject &command) {
+    if (doc.componentDraft())
+        throw std::runtime_error("Wall commands require the document root");
+    const auto &graph = doc.wallGraph();
+    const auto requireWall = [&](const QJsonValue &value) {
+        if (!graph || !graph->walls.contains(id(value)))
+            throw InspectionError("NOT_FOUND", "Wall does not exist");
+    };
+    if (command.contains("wall"))
+        requireWall(command["wall"]);
+    if (command.contains("placement") && !doc.instances().contains(id(command["placement"])))
+        throw InspectionError("NOT_FOUND", "Opening placement does not exist");
+    for (const auto *field : {"start", "end", "position"}) {
+        const auto point = command[field];
+        if (name == "wall.create" && point.isString() &&
+            (!graph || !graph->nodes.contains(id(point))))
+            throw InspectionError("NOT_FOUND", "Wall node does not exist");
+        if (point.toObject().contains("carrier"))
+            requireWall(point.toObject()["carrier"]);
+    }
+    if (name == "wall.create") {
+        const auto graphHeight = doc.wallGraph() ? doc.wallGraph()->height : 3.;
+        const auto graphElevation = doc.wallGraph() ? doc.wallGraph()->elevation : 0.;
+        const auto height = command.contains("height") ? number(command["height"]) : graphHeight;
+        const auto elevation =
+            command.contains("elevation") ? number(command["elevation"]) : graphElevation;
+        auto justification = WallJustification::Center;
+        if (command.contains("justification") && command["justification"] != "center")
+            justification = wallOption(command["justification"], "left", "right")
+                                ? WallJustification::Left
+                                : WallJustification::Right;
+        ChangeReport changes;
+        createWall(doc, wallEndpoint(command["start"]), wallEndpoint(command["end"]),
+                   number(command["thickness"]), justification, height, elevation, &changes);
+        return changes;
+    }
+    if (name == "wall.move_node")
+        return moveWallNode(doc, id(command["node"]), wallNode(command["position"]));
+    if (name == "wall.detach_end")
+        return detachWallEnd(doc, id(command["wall"]), wallOption(command["end"], "start", "end"),
+                             wallPoint(command["position"]));
+    if (name == "wall.slide")
+        return slideWall(doc, id(command["wall"]), number(command["distance"]));
+    if (name == "wall.rule.fixed") {
+        const auto anchor = command["anchor"];
+        WallFixedOffset fixed{id(command["wall"]), WallRuleAnchor::Start, 0,
+                              number(command["offset"])};
+        if (anchor == "opening") {
+            fixed.anchor = WallRuleAnchor::Opening;
+            fixed.driver = id(command["driver"]);
+        } else {
+            fixed.anchor = wallOption(anchor, "start", "end") ? WallRuleAnchor::Start
+                                                               : WallRuleAnchor::End;
+            if (command.contains("driver"))
+                throw std::runtime_error("Wall endpoint rules forbid an opening driver");
+        }
+        return setWallRule(doc, id(command["placement"]), fixed);
+    }
+    if (name == "wall.rule.spacing") {
+        const auto members = array(command["members"]);
+        if (members.size() < 2 || members.size() > static_cast<qsizetype>(maxWallRuleMembers))
+            throw std::runtime_error("Invalid wall rule member count");
+        WallEqualSpacing spacing{id(command["wall"]), {}, number(command["startMargin"]),
+                                 number(command["endMargin"])};
+        spacing.members.reserve(members.size());
+        for (const auto &member : members)
+            spacing.members.push_back(id(member));
+        const auto key = spacing.members.front();
+        return setWallRule(doc, key, std::move(spacing));
+    }
+    if (name == "wall.rule.release")
+        return releaseWallRule(doc, id(command["rule"]));
+    const auto placement = id(command["placement"]);
+    if (name == "wall.opening.detach")
+        return detachWallOpening(doc, placement);
+    if (name == "wall.opening.delete")
+        return deleteWallOpening(doc, placement);
+    if (name == "wall.opening.set")
+        return setWallOpening(doc, placement,
+                              {id(command["wall"]),
+                               wallOption(command["side"], "left", "right") ? WallSide::Left
+                                                                            : WallSide::Right,
+                               wallOption(command["kind"], "door", "window") ? WallOpeningKind::Door
+                                                                              : WallOpeningKind::Window,
+                               number(command["station"]), number(command["sill"]),
+                               number(command["width"]), number(command["height"])});
+    throw std::runtime_error("Unavailable wall command");
 }
 QJsonArray ids(const std::vector<Id> &values) {
     QJsonArray result;
@@ -264,9 +385,9 @@ QJsonObject capabilities() {
         {"status", "experimental"},
         {"optionalDiscovery", "sketchyup-cli --optional-capabilities"},
         {"extensions", extensionCapabilities()},
-        {"inspection", inspectionCapabilities()},
-        {"inspectionSession", inspectionSessionCapabilities()},
-        {"transactions", transactionCapabilities()},
+        {"inspection", inspectionCapabilities(InspectionSurface::External)},
+        {"inspectionSession", inspectionSessionCapabilities(InspectionSurface::External)},
+        {"transactions", transactionCapabilities(InspectionSurface::External)},
         {"measurementAssertions", measurementAssertionCapabilities()},
         {"presentation", presentationExportCapabilities()},
         {"reportExport", reportExportCapabilities()},
@@ -668,7 +789,8 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
                                               const Document *outerScene = nullptr,
                                               Id excludedInstance = 0,
                                               const OpenedCatalogs *opened = nullptr,
-                                              const CatalogCancelCheck &cancelled = {}) {
+                                              const CatalogCancelCheck &cancelled = {},
+                                              compact_detail::Preparation *compact = nullptr) {
     fields(request, {"apiVersion", "documentId", "expectedRevision", "commands", "history"});
     if (!request["apiVersion"].isDouble() || request["apiVersion"].toDouble() != 1)
         throw std::runtime_error("Unsupported API version");
@@ -677,13 +799,13 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
         throw std::runtime_error("Wrong document identity");
     if (request["expectedRevision"] != QString::number(doc.revision()))
         throw std::runtime_error("STALE_REVISION");
-    auto commands = array(request["commands"]);
+    const auto commands = compact ? compact->symbolicCommands() : array(request["commands"]);
     if (commands.empty() || commands.size() > 100)
         throw std::runtime_error("Batch must contain 1–100 commands");
     // R095.c: terrain.inspect_source parses and dry-runs a source and changes nothing, so it
     // runs alone and returns the inspection at the unchanged revision.
     for (const auto &value : commands)
-        if (value.toObject()["command"].toString() == "terrain.inspect_source") {
+        if (!compact && value.toObject()["command"].toString() == "terrain.inspect_source") {
             if (commands.size() != 1)
                 throw std::runtime_error(
                     "terrain.inspect_source changes nothing and runs alone in its batch");
@@ -753,6 +875,7 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
         solidOperations, assertionCommands, terrainOperations, styleOperations, catalogOperations,
         purgeOperations;
     std::vector<std::pair<Id, Id>> createdFaceIds;
+    std::vector<qsizetype> compactAssertions;
     struct Lineage {
         std::map<Id, std::vector<Id>> faces, vertices, edges;
     };
@@ -818,11 +941,16 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
     std::string namedMissing;
     // The command boundary: each command is one try block, so a raw `.at()` lookup that finds no
     // entity is refused as NOT_FOUND. Only that exception changes; success and other errors do not.
-    for (const auto &value : commands) try {
-        namedMissing = missingEntity(staged, value.toObject());
+    for (qsizetype index = 0; index < commands.size(); ++index) try {
+        const auto value = commands[index];
         if (!value.isObject())
             throw std::runtime_error("Expected command object");
-        auto command = value.toObject();
+        if (compact && value.toObject()["command"] == "assert.measurement") {
+            compactAssertions.push_back(index);
+            continue;
+        }
+        auto command = compact ? compact->command(staged, index) : value.toObject();
+        namedMissing = missingEntity(staged, command);
         auto name = command["command"].toString();
         const auto schema = commandDescription(name)["parameters"].toObject();
         const auto allowed = schema["properties"].toObject();
@@ -835,10 +963,19 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
         for (const auto &required : schema["required"].toArray())
             if (!command.contains(required.toString()))
                 throw std::runtime_error("Missing command parameter");
-        if (name == "assert.measurement") {
+        if (compact)
+            compact->start();
+        if (name == "assert.measurement" || name == clearanceAssertionCommand) {
             assertionCommands.append(command);
         } else if (name.startsWith("assembly.")) {
             const auto recipe = executeModelRecipe(staged, command);
+            if (compact) {
+                compact->checkScope(staged, index, recipe.report["wall"].toString().toULongLong());
+                // A resize can split the definition. Bind the retained placement and its
+                // glass from the materialized instance after the recipe succeeds.
+                if (name == "assembly.window.resize")
+                    compact->recordWindowResize(staged, index, id(command["body"]));
+            }
             for (const auto &step : recipe.steps)
                 compose(decodedChanges(step.toObject()["changes"].toObject()));
             recipeOperations.append(recipe.report);
@@ -1206,6 +1343,8 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
                     loops.back().push_back(point(p));
             }
             auto createdId = staged.addFace(loops, command["name"].toString("Face").toStdString());
+            if (compact)
+                compact->recordBody(staged, index, createdId);
             created.append(QString::number(createdId));
             createdFaceIds.emplace_back(
                 createdId, staged.bodies().at(createdId)->surface.faces.begin()->first);
@@ -1481,6 +1620,46 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
         } else if (name == "geometry.extrude_isolated") {
             fields(command, {"command", "body", "face", "distance"});
             staged.extrude(id(command["body"]), id(command["face"]), number(command["distance"]));
+        } else if (isLayoutCommand(name)) {
+            const auto layoutBody = [&](const QJsonValue &value) {
+                const auto body = id(value);
+                if (!staged.bodies().contains(body))
+                    throw InspectionError("NOT_FOUND",
+                                          "Body #" + std::to_string(body) + " does not exist");
+                return body;
+            };
+            const auto records = array(command["placements"]);
+            if (records.size() > maxLayoutPlacements)
+                throw std::runtime_error("Layout accepts at most 10000 placements");
+            std::set<Id> placements;
+            for (const auto &record : records)
+                if (!placements.insert(layoutBody(record)).second)
+                    throw std::runtime_error("Duplicate layout placement");
+            LayoutFrame frame{command["frame"] == "0" ? 0 : layoutBody(command["frame"])};
+            if (command["axis"] == "y")
+                frame.axis = LayoutAxis::Y;
+            else if (command["axis"] == "z")
+                frame.axis = LayoutAxis::Z;
+            else if (command["axis"] != "x")
+                throw std::runtime_error("Layout axis must be x, y or z");
+            if (name == "layout.align") {
+                auto alignment = LayoutAlignment::Minimum;
+                if (command["alignment"] == "center")
+                    alignment = LayoutAlignment::Center;
+                else if (command["alignment"] == "maximum")
+                    alignment = LayoutAlignment::Maximum;
+                else if (command["alignment"] != "minimum")
+                    throw std::runtime_error("Layout alignment must be minimum, center or maximum");
+                compose(alignPlacements(staged, placements, frame, layoutBody(command["anchor"]),
+                                        alignment));
+            } else {
+                const auto start = layoutBody(command["start"]);
+                const auto end = layoutBody(command["end"]);
+                const auto changes = distributePlacements(staged, placements, frame, start, end);
+                if (compact)
+                    compact->checkArchitectureChanges(staged, index, changes);
+                compose(changes);
+            }
         } else if (name == "geometry.transform_selection" || name == "geometry.array_selection") {
             const auto records = array(command["entities"]);
             if (records.empty() || records.size() > 10000)
@@ -1602,6 +1781,11 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
             if (command.contains("parent"))
                 parent = command["parent"] == "0" ? 0 : id(command["parent"]);
             staged.transform(target, transform, parent);
+        } else if (name.startsWith("wall.")) {
+            const auto changes = executeWallCommand(staged, name, command);
+            if (compact)
+                compact->checkArchitectureChanges(staged, index, changes);
+            compose(changes);
         } else if (isHostedCommand(name)) {
             const auto result = executeHostedCommand(staged, command);
             compose(result.changes);
@@ -1657,6 +1841,10 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
                 result = setComponentAxes(staged, id(command["definition"]), matrix());
             else if (name == "component.edit" || name == "component.edit_instance") {
                 auto commands = array(command["commands"]);
+                for (const auto &value : commands)
+                    if (isLayoutCommand(value.toObject().value("command").toString()))
+                        throw std::runtime_error(
+                            "Layout operates on scene placements outside component edit mode");
                 if (name == "component.edit_instance") {
                     // This command never grants shared-definition or global-resource edits.
                     for (auto value : commands) {
@@ -1708,6 +1896,11 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
                     if (nested == "assert.measurement")
                         throw std::runtime_error("Place measurement assertions in the outer batch on "
                                                  "the materialized instance");
+                    if (nested.toString().startsWith("wall."))
+                        throw std::runtime_error("Wall commands require the document root");
+                    if (nested == clearanceAssertionCommand)
+                        throw std::runtime_error("Place clearance assertions in the outer batch on "
+                                                 "materialized solid geometry");
                     if (isHostedCommand(nested.toString()) ||
                         nested.toString().startsWith("assembly.") ||
                         nested.toString().startsWith("saved_scene.") ||
@@ -1902,11 +2095,53 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
     } catch (const std::out_of_range &) {
         // D-095: no raw "map::at" text reaches a caller. Name the entity the command names when
         // the document lacks it; otherwise give the generic refusal.
-        throw InspectionError("NOT_FOUND", namedMissing.empty()
-                                               ? "A referenced entity does not exist"
-                                               : namedMissing);
+        const auto message = namedMissing.empty() ? "A referenced entity does not exist"
+                                                   : namedMissing;
+        if (compact)
+            compact->reject(index, "/body", "NOT_FOUND", message);
+        throw InspectionError("NOT_FOUND", message);
+    } catch (const CompactStepError &) {
+        throw;
+    } catch (const InspectionError &error) {
+        if (compact)
+            compact->reject(index, "", error.code(), error.what(), error.details());
+        throw;
+    } catch (const std::runtime_error &error) {
+        if (compact) {
+            compact->rejectArchitectureFailure(index, error);
+            const auto name = commands[index].toObject()["command"].toString();
+            compact->reject(index, name == "geometry.face" ? "/loops" : "/body",
+                            "INVALID_REQUEST", error.what());
+        }
+        throw;
     }
-    const auto assertions = evaluateMeasurementAssertions(staged, assertionCommands);
+    for (const auto index : compactAssertions)
+        assertionCommands.append(compact->command(staged, index));
+    QJsonArray assertions;
+    try {
+        if (!assertionCommands.isEmpty() && compact)
+            compact->start();
+        assertions = evaluateMeasurementAssertions(staged, assertionCommands);
+    } catch (const MeasurementAssertionError &error) {
+        if (compact) {
+            const auto message = error.code() == "ASSERTION_FAILED"
+                                     ? "The final measurement differs from the requested value."
+                                     : error.what();
+            compact->reject(compactAssertions.at(error.index()), error.field(), error.code(),
+                            message, error.measurements());
+        }
+        throw;
+    } catch (const InspectionError &error) {
+        if (compact)
+            throw CompactStepError(error.code(), error.what(), "/steps", true, error.details());
+        throw;
+    }
+    if (compact) {
+        auto resolved = request;
+        resolved["commands"] = compact->resolvedCommands();
+        if (QJsonDocument(resolved).toJson(QJsonDocument::Compact).size() > 64 * 1024)
+            throw CompactStepError("LIMIT_EXCEEDED", "Resolved batch exceeds 64 KiB", "/steps", true);
+    }
     Edit edit{historyLabel, {}};
     edit.metadata = historyMetadata;
     appendSceneMetadataChanges(edit, doc, staged);
@@ -1941,7 +2176,8 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
         !edit.displayPrecision && !edit.hosted && !edit.style && !edit.solar && !edit.site &&
         edit.scenes.empty() && edit.cameraPaths.empty() && edit.renderPresets.empty() &&
         edit.sections.empty() && !edit.activeSections && edit.annotations.empty() &&
-        edit.drawingSheets.empty() && edit.drawingViews.empty() && edit.drawingItems.empty();
+        edit.drawingSheets.empty() && edit.drawingViews.empty() && edit.drawingItems.empty() &&
+        !edit.wallGraph && edit.nextWallNodeFloor <= doc.nextWallNodeId();
     if (unchanged && purgeOperations.isEmpty())
         throw std::runtime_error("Batch has no committed changes");
     if (sheetBatch) {
@@ -2195,6 +2431,15 @@ QJsonObject executeBatch(Document &doc, const QJsonObject &request, BatchRespons
         throw InspectionError(error.code(), error.what(),
                               definitionUseDetails(error.definition(), error.use()));
     }
+}
+QJsonObject executeCompactBatch(Document &draft, const QJsonObject &batch,
+                                const CompactStepBatch &steps, const CompactTargetResolver &resolve,
+                                QJsonArray &resolvedCommands, const CompactScopeCheck &checkScope) {
+    compact_detail::Preparation preparation(steps, resolve, checkScope);
+    auto result = executeBatchWithReferences(draft, batch, BatchResponse::CreatedIds, nullptr, 0,
+                                             nullptr, {}, &preparation);
+    resolvedCommands = preparation.resolvedCommands();
+    return result;
 }
 // The dry run's drawable result (ADR 0166 §2): `geometry` holds every body that is
 // shown in the candidate and new, changed or moved (regenerated members, repeat

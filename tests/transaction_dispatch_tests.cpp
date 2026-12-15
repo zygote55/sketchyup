@@ -1,5 +1,6 @@
 #include "automation/commands.hpp"
 #include "automation/inspection_validation.hpp"
+#include "automation/session.hpp"
 #include "automation/transactions.hpp"
 #include "core/assets.hpp"
 #include "core/components.hpp"
@@ -26,6 +27,19 @@ template <class F> void rejects(const char *code, F operation) {
         return;
     }
     throw std::runtime_error(std::string("Expected ") + code);
+}
+template <class F> void rejectsUnion(const char *message, F operation) {
+    try {
+        operation();
+    } catch (const InspectionError &e) {
+        const QJsonObject expected{{"code", "INVALID_REQUEST"}, {"message", message}};
+        if (const auto actual = automationFailure(e); actual != expected)
+            throw std::runtime_error("Unexpected v1 error: " +
+                                     QJsonDocument(actual).toJson(QJsonDocument::Compact)
+                                         .toStdString());
+        return;
+    }
+    throw std::runtime_error(std::string("Expected INVALID_REQUEST: ") + message);
 }
 QJsonObject request(const Document &doc, QString operation, QJsonObject fields = {}) {
     fields["apiVersion"] = 1;
@@ -89,18 +103,18 @@ Document placedModel(int placements, Id &marker) {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     if (app.arguments().contains("--print-capabilities")) {
-        std::cout << QJsonDocument(transactionCapabilities()).toJson().toStdString();
+        std::cout << QJsonDocument(transactionCapabilities(InspectionSurface::External)).toJson().toStdString();
         return 0;
     }
     try {
         QFile schema(QStringLiteral(SOURCE_DIR "/docs/api/transactions-v1.json"));
         check(schema.open(QIODevice::ReadOnly) &&
-                  QJsonDocument::fromJson(schema.readAll()).object() == transactionCapabilities(),
+                  QJsonDocument::fromJson(schema.readAll()).object() == transactionCapabilities(InspectionSurface::External),
               "Published transaction schemas must match live registry");
-        check(capabilities()["transactions"].toObject() == transactionCapabilities() &&
+        check(capabilities()["transactions"].toObject() == transactionCapabilities(InspectionSurface::External) &&
                   transactionCatalog().size() == 11,
               "Global discovery includes the transaction registry");
-        check(transactionCapabilities()["limits"].toObject()["outcomeBytes"] ==
+        check(transactionCapabilities(InspectionSurface::External)["limits"].toObject()["outcomeBytes"] ==
                   qint64(OutcomeStore::Limits{}.bytes),
               "The published outcome budget must be the store's budget");
         QTemporaryDir files;
@@ -295,6 +309,98 @@ int main(int argc, char **argv) {
                   "Rejected operations cannot affect live document");
         }
         {
+            Document room;
+            const auto created = executeBatch(
+                room, {{"apiVersion", 1},
+                       {"documentId", QString::fromStdString(room.identity())},
+                       {"expectedRevision", QString::number(room.revision())},
+                       {"commands", QJsonArray{QJsonObject{{"command", "assembly.room"}}}}});
+            const auto recipe = created["recipeOperations"].toArray()[0].toObject();
+            const auto body = recipe["windows"].toArray()[0].toObject()["body"].toString();
+            check(!body.isEmpty(), "Recipe produced a window to resize");
+            TransactionCoordinator actor(room, files.path() + "/union-diagnostics");
+            TransactionDispatcher api(actor);
+            const auto &doc = actor.document();
+            const auto baseline = encodeContainer(doc);
+            const QJsonObject resize{{"command", "assembly.window.resize"},
+                                     {"body", body},
+                                     {"width", 1.4},
+                                     {"scope", "instance"}};
+            const auto probe = [&](QString field, QJsonValue value, const char *message) {
+                const auto id = begin(api, doc)["transactionId"].toString();
+                auto invalid = resize;
+                invalid[field] = value;
+                rejectsUnion(message, [&] {
+                    api.execute(applyRequest(doc, id, 0, "resize", {units("mm"), invalid}));
+                });
+                const auto draft = api.execute(draftRequest(doc, "describe", id));
+                check(draft["stageVersion"] == 0 && draft["commandCount"] == 0,
+                      "A rejected union leaves the entire draft untouched");
+                const auto applied =
+                    api.execute(applyRequest(doc, id, 0, "resize", {units("mm"), resize}));
+                check(applied["stageVersion"] == 1 && applied["commandCount"] == 2,
+                      "Corrected resize can reuse the same draft and operation ID");
+                api.execute(draftRequest(doc, "abort", id));
+            };
+            probe("width", 1400,
+                  "Numeric parameter outside supported bounds at /commands/1/width "
+                  "(minimum 0.3, maximum 10)");
+            probe("scope", "definition",
+                  "Unexpected constant parameter at /commands/1/scope (const \"instance\")");
+            probe("body", body.toLongLong(),
+                  "Expected string at /commands/1/body (pattern \"^[1-9][0-9]*$\")");
+            probe("command", "assembly.window.unknown",
+                  "Expected a supported command name at /commands/1/command");
+            probe("extra", true, "Unknown parameter at /commands/1");
+            probe("command", "private~/\nvalue",
+                  "Expected a supported command name at /commands/1/command");
+            probe("private~/\nfield", "private value", "Unknown parameter at /commands/1");
+
+            const auto id = begin(api, doc)["transactionId"].toString();
+            rejectsUnion("Expected object at /commands/0", [&] {
+                api.execute(applyRequest(doc, id, 0, "resize", {"private ~/\nvalue"}));
+            });
+            rejectsUnion("Missing required parameter at /commands/0/command", [&] {
+                api.execute(applyRequest(doc, id, 0, "resize", {QJsonObject{}}));
+            });
+            rejectsUnion("Expected a supported command name at /commands/0/command", [&] {
+                api.execute(applyRequest(doc, id, 0, "resize", {QJsonObject{{"command", 42}}}));
+            });
+            const QJsonObject properties{{"command", "entity.properties"},
+                                         {"body", body},
+                                         {"values", QJsonObject{{"private", QString(2049, 'x')}}}};
+            rejectsUnion("String length exceeds supported bounds at /commands/0/values/value "
+                         "(maxLength 2048)", [&] {
+                api.execute(applyRequest(doc, id, 0, "resize", {properties}));
+            });
+            const auto applied = api.execute(applyRequest(doc, id, 0, "resize", {resize}));
+            QJsonObject query{{"apiVersion", 1},
+                              {"documentId", QString::fromStdString(doc.identity())},
+                              {"expectedRevision", applied["proposedRevision"]}};
+            auto inspect = [&] {
+                return api.execute(draftRequest(doc, "inspect", id, {{"request", query}}));
+            };
+            rejectsUnion("Missing required parameter at /request/query", inspect);
+            query["query"] = "private.query";
+            rejectsUnion("Expected a supported query name at /request/query", inspect);
+            query["query"] = "annotations.query";
+            query["kind"] = "unsupported";
+            rejectsUnion("Unknown parameter value at /request/kind (enum [\"distance\",\"label\"])",
+                         inspect);
+            query.remove("kind");
+            query["query"] = "entity.describe";
+            rejectsUnion("Missing required parameter at /request/target", inspect);
+            const auto draft = api.execute(draftRequest(doc, "describe", id));
+            check(draft["stageVersion"] == 1 && draft["commandCount"] == 1,
+                  "Rejected nested inspection preserves the staged resize");
+            query["target"] = inspectionReference(doc, body.toULongLong());
+            check(inspect()["stageVersion"] == 1,
+                  "Corrected nested inspection succeeds on the same draft");
+            api.execute(draftRequest(doc, "abort", id));
+            check(encodeContainer(doc) == baseline,
+                  "Validation and private retries leave live model intact");
+        }
+        {
             auto room =
                 loadDocument(QStringLiteral(SOURCE_DIR "/examples/m4-room-study.sketchyup"));
             TransactionCoordinator actor(room, files.path() + "/stale");
@@ -446,17 +552,31 @@ int main(int argc, char **argv) {
                                          QJsonObject{{"kind", QJsonObject{{"const", "b"}}}}}}}}};
             inspection_detail::validateParameters({{"kind", "a"}}, schema);
             inspection_detail::validateParameters({{"kind", "b"}}, schema);
-            rejects("INVALID_REQUEST",
-                    [&] { inspection_detail::validateParameters({{"kind", "c"}}, schema); });
+            constexpr auto generic = "Parameter must match exactly one supported schema";
+            rejectsUnion(generic,
+                         [&] { inspection_detail::validateParameters({{"kind", "c"}}, schema); });
             const QJsonObject required{
                 {"type", "object"},
                 {"oneOf", QJsonArray{QJsonObject{{"required", QJsonArray{"a"}}},
                                      QJsonObject{{"required", QJsonArray{"b"}}}}}};
             inspection_detail::validateParameters({{"a", 1}}, required);
-            rejects("INVALID_REQUEST",
-                    [&] { inspection_detail::validateParameters({{"a", 1}, {"b", 1}}, required); });
-            rejects("INVALID_REQUEST",
-                    [&] { inspection_detail::validateParameters({{"c", 1}}, required); });
+            rejectsUnion(generic, [&] {
+                inspection_detail::validateParameters({{"a", 1}, {"b", 1}}, required);
+            });
+            rejectsUnion(generic,
+                         [&] { inspection_detail::validateParameters({{"c", 1}}, required); });
+
+            const QJsonObject branch{
+                {"type", "object"},
+                {"required", QJsonArray{"command"}},
+                {"properties", QJsonObject{{"command", QJsonObject{{"const", "same"}}}}}};
+            const QJsonObject ambiguous{{"oneOf", QJsonArray{branch, branch}}};
+            rejectsUnion(generic, [&] {
+                inspection_detail::validateParameters({{"command", "same"}}, ambiguous);
+            });
+            rejectsUnion(generic, [&] {
+                inspection_detail::validateParameters({{"command", "unmatched"}}, ambiguous);
+            });
 
             // The shipped annotation.create schema through transaction.apply.
             Document annotated;

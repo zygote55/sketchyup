@@ -358,8 +358,9 @@ int main(int argc, char **argv) {
             rejects(
                 [&] {
                     QJsonObject padded = request(good);
-                    padded["catalog"] =
-                        QString::fromLatin1(good.toBase64(QByteArray::Base64UrlEncoding));
+                    // A writer version change can make the byte count divisible by
+                    // three, so the normal encoder may not add any padding.
+                    padded["catalog"] = padded.value("catalog").toString() + "=";
                     inspectDocument(empty, padded);
                 },
                 "catalog.list requires unpadded base64url");

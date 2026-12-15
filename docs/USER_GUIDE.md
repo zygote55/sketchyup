@@ -1,8 +1,12 @@
 # SketchyUp user guide
 
+See [Local desktop access](MCP_DESKTOP.md) to grant or revoke inspection for a single open window.
+
 This guide describes SketchyUp 1.2.0. Check the [support matrix](SUPPORT_MATRIX.md)
 before choosing an exchange format or relying on a platform configuration, and the
 [release notes](RELEASE_NOTES.md) for upgrade notes and known limitations.
+
+For connected walls, driving dimensions and architectural quantities, see [Edit two rooms with a shared wall](WALL_PLAN.md).
 
 ## Build a measured solid
 
@@ -41,6 +45,49 @@ resets precision to Full. Precision changes only what is displayed; geometry,
 typed values and editable fields keep their exact values. It is saved with the
 model and can be undone. Decimal imperial entry works with any units: `2.5in`,
 `1.25ft`, `1.5'` and `3' 4.5"`, or a bare `2.5` (feet) in a feet-and-inches model.
+
+## Align and space placements
+
+Select whole objects and choose **Edit → Align placements…**. Choose a frame, an
+axis, and the minimum edge, center or maximum edge. Choose the anchor whose
+edge or center will set the position for the other objects. The frame defaults
+to the current editing context. You can also select an enclosing context or
+the world axes. Once you choose a fixed anchor or end placement, its local
+axes become available in the frame list.
+
+For three or more objects, **Edit → Distribute equal gaps…** keeps your
+chosen low and high end placements fixed. It spaces the other objects in
+order of their original minimum coordinate, using the placement ID to break
+ties. Extents use the geometry's coordinates in the chosen frame and include
+hidden geometry and descendants. Each move follows the chosen frame axis.
+A span too small for the selected widths, a locked object or a hosted
+attachment refuses the entire edit. Each successful layout can be undone in
+one step.
+
+Scripts use `layout.align` and `layout.distribute` with a frame context ID or
+`"0"` for world axes. See the [generated tool reference](TOOL_REFERENCE.md)
+for parameters.
+
+## Check solid clearances
+
+In the **Outliner**, select 2–32 whole objects in the active editing context
+and choose **Edit → Check clearance…**. Read each pair's classification,
+distance and intersection volume. The measurements use the model's units and
+display precision. Contact uses the tolerance shown above the list. The
+classification can be **Separated**, **Contact**, **Interference**,
+**Containment** or **Indeterminate**.
+
+Use **Previous page** and **Next page** to browse the findings. Select a row to
+highlight its two objects in the viewport. **A** has a solid outline and **B**
+has a dashed outline. If the dialog covers the objects, move it aside to
+inspect them. The check preserves the model and its selection. If the model,
+selection or workspace changes, run **Check clearance…** again.
+
+Clearance works on supported closed solid bodies. Open shells, group containers
+and geometry that exceeds the work limits can produce **Indeterminate**. Open
+a group before selecting the individual bodies inside it. The check examines
+up to 128 pairs, and later pairs are reported as **Indeterminate** when that
+limit is reached. Select fewer bodies to check those pairs.
 
 ## Navigate and adapt the interface
 
@@ -237,15 +284,18 @@ writes the pages to a PDF and File → Print… prints them, both at actual size
    press **U** to accept it, or choose **Accept all** in the References section
    or the Page menu. A view whose scene was deleted is **Broken**: its card offers
    **Choose scene…**, which relinks it and keeps its frame and scale.
-9. **Reattach.** A dimension or label whose model point no longer exists turns red
-   and reads "[Missing reference]". This happens when the anchored vertex or edge
-   is erased, and when an edit gives the geometry new identities without saying
-   where it went (merging contexts, explode, make unique). Splitting an anchored edge
-   and making the geometry into a component (or a group, from a selection) keep
-   dimensions and labels attached, and so do the dimensions and labels drawn in the
-   model itself; only an ambiguous case, such as geometry copied to two places at
-   once, still breaks them. Select a broken item and choose **Reattach** in Entity info: the nearest point
-   in the view is proposed; press Enter to accept it or click another point.
+9. **Reattach.** A missing model point turns a dimension or label red.
+   **[Missing reference]** means the old target is gone. **[Ambiguous reference]**
+   means the edit left more than one possible interpretation of the original
+   reference. Inserting, removing or reordering doors can change the ends of a
+   floor edge even when the edge keeps its ID. Check the intended span before
+   accepting a replacement. Select the broken item and choose **Reattach** in
+   Entity info. Press Enter to accept the proposed point or click another point.
+   For wall geometry and labels on deleted components, the search starts at
+   the last resolved model point. If you move a door and then delete it, the
+   red mark stays where the door was just before deletion. Undo restores the
+   live link. If the view cannot project the point, the mark uses its saved
+   paper position until the view is repaired.
 10. **Export a PDF.** Choose File → **Export sheets…** (in Model too, once the
     model has pages). Pick **All**, the **Current page** or a **Range** such as
     `A-101–A-301` (sheet numbers, or page positions such as `1, 3–4`), and the

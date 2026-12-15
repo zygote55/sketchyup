@@ -2,8 +2,10 @@
 #include "automation/commands.hpp"
 #include "automation/inspection.hpp"
 #include "automation/inspection_validation.hpp"
+#include "core/clearance.hpp"
 #include "core/entity_measure.hpp"
 #include <QJsonDocument>
+#include <algorithm>
 #include <cmath>
 #include <set>
 namespace sketchy {
@@ -15,6 +17,52 @@ QJsonArray point(Vec3 value) { return {value.x, value.y, value.z}; }
 QString encoded(QJsonValue value) {
     const auto json = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
     return QString::fromUtf8(json.mid(1, json.size() - 2));
+}
+Id assertionTarget(const Document &candidate, const QJsonValue &value) {
+    bool valid{};
+    const auto target = value.toString().toULongLong(&valid);
+    if (!valid || !target || !candidate.bodies().contains(target))
+        fail("ASSERTION_TARGET", "Assertion target must exist in the final batch candidate");
+    return target;
+}
+QJsonObject evaluateClearance(const Document &candidate, QJsonObject request,
+                              const std::vector<Id> &bodies, ClearanceLimits &remaining) {
+    const auto budget = size_t(request["pairBudget"].toInt(clearancePairLimit));
+    const auto report = measureClearances(
+        candidate, bodies, {std::min(budget, remaining.pairs), remaining.triangleWork});
+    remaining.pairs -= report.pairsExamined;
+    remaining.triangleWork -= report.triangleWorkUsed;
+    const auto minimum = request["minimumDistance"].toDouble();
+    QJsonArray pairs;
+    for (const auto &finding : report.findings) {
+        const auto validation = validateClearance(finding, minimum);
+        QJsonObject pair{{"first", QString::number(finding.first)},
+                         {"second", QString::number(finding.second)},
+                         {"classification", clearanceClassName(finding.classification)},
+                         {"distance", finding.distance ? QJsonValue(*finding.distance) : QJsonValue()}};
+        if (validation == ClearanceValidation::Indeterminate) {
+            pair["reason"] = QString::fromStdString(finding.reason);
+            if (!finding.firstIssue.empty())
+                pair["firstIssue"] = QString::fromStdString(finding.firstIssue);
+            if (!finding.secondIssue.empty())
+                pair["secondIssue"] = QString::fromStdString(finding.secondIssue);
+            throw InspectionError("MEASUREMENT_UNAVAILABLE", "Clearance could not be determined",
+                                  pair);
+        }
+        if (validation == ClearanceValidation::Insufficient) {
+            pair["minimumDistance"] = minimum;
+            throw InspectionError("ASSERTION_FAILED", "Solids do not meet the required clearance",
+                                  pair);
+        }
+        pairs.append(pair);
+    }
+    request.remove("command");
+    request["actual"] = pairs;
+    request["unit"] = "m";
+    request["space"] = "world";
+    request["passed"] = true;
+    request["evaluation"] = "final_batch";
+    return request;
 }
 } // namespace
 QJsonObject measurementAssertionCapabilities() {
@@ -36,31 +84,49 @@ QJsonArray evaluateMeasurementAssertions(const Document &candidate, const QJsonA
         return {};
     if (size_t(assertions.size()) > maxMeasurementAssertions)
         fail("ASSERTION_LIMIT", "A batch admits at most 32 measurement assertions");
-    const auto schema = commandDescription("assert.measurement")["parameters"].toObject();
-    std::set<Id> targets;
-    for (const auto &value : assertions) {
-        const auto request = value.toObject();
-        inspection_detail::validateParameters(request, schema);
+    const auto measurementSchema = commandDescription("assert.measurement")["parameters"].toObject();
+    const auto clearanceSchema =
+        commandDescription(clearanceAssertionCommand)["parameters"].toObject();
+    std::set<Id> targets, measurementTargets;
+    std::map<qsizetype, std::vector<Id>> clearanceTargets;
+    for (qsizetype index = 0; index < assertions.size(); ++index) {
+        const auto request = assertions[index].toObject();
+        if (request["command"] == clearanceAssertionCommand) {
+            inspection_detail::validateParameters(request, clearanceSchema);
+            std::set<Id> bodies;
+            for (const auto &value : request["bodies"].toArray())
+                if (!bodies.insert(assertionTarget(candidate, value)).second)
+                    fail("INVALID_REQUEST", "Clearance body IDs must be distinct");
+            targets.insert(bodies.begin(), bodies.end());
+            clearanceTargets.emplace(index, std::vector<Id>(bodies.begin(), bodies.end()));
+            continue;
+        }
+        inspection_detail::validateParameters(request, measurementSchema);
         bool valid{};
         const auto target = request["body"].toString().toULongLong(&valid);
         if (!valid || !target || !candidate.bodies().contains(target))
-            fail("ASSERTION_TARGET", "Assertion target must exist in the final batch candidate");
+            throw MeasurementAssertionError(
+                "ASSERTION_TARGET", "Assertion target must exist in the final batch candidate",
+                index, "/body");
         const auto metric = request["metric"].toString();
         const bool vector = metric == "dimensions" || metric == "minimum" || metric == "maximum";
         if (request["expected"].isArray() != vector)
-            fail("INVALID_REQUEST",
-                 "Bounds assertions require three numbers; other metrics require one");
+            throw MeasurementAssertionError(
+                "INVALID_REQUEST", "Bounds assertions require three numbers; other metrics require one",
+                index, "/expected");
         targets.insert(target);
+        measurementTargets.insert(target);
     }
     if (targets.size() > maxAssertionTargets)
         fail("ASSERTION_LIMIT", "A batch admits at most 16 distinct assertion bodies");
     // Charge overlapping target hierarchies once before doing any measurement.
     // The per-solid manifold/intersection analysis retains its own stricter work budget.
     std::map<Id, std::vector<Id>> children;
-    for (const auto &[id, body] : candidate.bodies())
-        children[body->parent].push_back(id);
+    if (!measurementTargets.empty())
+        for (const auto &[id, body] : candidate.bodies())
+            children[body->parent].push_back(id);
     std::set<Id> charged;
-    std::vector<Id> pending(targets.begin(), targets.end());
+    std::vector<Id> pending(measurementTargets.begin(), measurementTargets.end());
     size_t vertices{}, edges{}, faces{}, corners{};
     while (!pending.empty()) {
         const auto id = pending.back();
@@ -81,11 +147,16 @@ QJsonArray evaluateMeasurementAssertions(const Document &candidate, const QJsonA
         pending.insert(pending.end(), descendants.begin(), descendants.end());
     }
     std::map<Id, EntityMeasures> measured;
-    for (const auto target : targets)
+    for (const auto target : measurementTargets)
         measured.emplace(target, measureEntity(candidate, {target, SelectionKind::Body, 0}));
     QJsonArray result;
-    for (const auto &value : assertions) {
-        const auto request = value.toObject();
+    ClearanceLimits remaining;
+    for (qsizetype index = 0; index < assertions.size(); ++index) {
+        const auto request = assertions[index].toObject();
+        if (const auto clearance = clearanceTargets.find(index); clearance != clearanceTargets.end()) {
+            result.append(evaluateClearance(candidate, request, clearance->second, remaining));
+            continue;
+        }
         const auto target = request["body"].toString().toULongLong();
         const auto &entity = measured.at(target);
         const auto &frame = request["space"] == "world" ? entity.world : entity.local;
@@ -94,10 +165,11 @@ QJsonArray evaluateMeasurementAssertions(const Document &candidate, const QJsonA
         QString unit = "m";
         if (metric == "volume") {
             if (!frame.volume)
-                fail("MEASUREMENT_UNAVAILABLE",
-                     "Volume assertion requires a validated single material "
-                     "solid; status: " +
-                         QString::fromStdString(entity.solid.status));
+                throw MeasurementAssertionError(
+                    "MEASUREMENT_UNAVAILABLE",
+                    "Volume assertion requires a validated single material solid; status: " +
+                        QString::fromStdString(entity.solid.status),
+                    index, "/metric");
             actual = *frame.volume;
             unit = "m3";
         } else if (metric == "area") {
@@ -105,11 +177,15 @@ QJsonArray evaluateMeasurementAssertions(const Document &candidate, const QJsonA
             unit = "m2";
         } else if (metric == "length") {
             if (frame.infiniteLength)
-                fail("MEASUREMENT_UNAVAILABLE", "Length assertion requires a finite measurement");
+                throw MeasurementAssertionError(
+                    "MEASUREMENT_UNAVAILABLE", "Length assertion requires a finite measurement",
+                    index, "/metric");
             actual = frame.length;
         } else {
             if (!frame.bounds)
-                fail("MEASUREMENT_UNAVAILABLE", "Bounds assertion requires finite geometry");
+                throw MeasurementAssertionError(
+                    "MEASUREMENT_UNAVAILABLE", "Bounds assertion requires finite geometry",
+                    index, "/metric");
             actual = point(metric == "dimensions" ? frame.bounds->dimensions()
                            : metric == "minimum"  ? frame.bounds->low
                                                   : frame.bounds->high);
@@ -128,11 +204,15 @@ QJsonArray evaluateMeasurementAssertions(const Document &candidate, const QJsonA
         } else
             passed = agrees(actual, expected);
         if (!passed)
-            fail("ASSERTION_FAILED", "Body " + request["body"].toString() + " " + metric + " in " +
-                                         request["space"].toString() + " coordinates: measured " +
-                                         encoded(actual) + ", expected " + encoded(expected) +
-                                         " within " + QString::number(tolerance, 'g', 17) + " " +
-                                         unit);
+            throw MeasurementAssertionError(
+                "ASSERTION_FAILED",
+                "Body " + request["body"].toString() + " " + metric + " in " +
+                    request["space"].toString() + " coordinates: measured " + encoded(actual) +
+                    ", expected " + encoded(expected) + " within " +
+                    QString::number(tolerance, 'g', 17) + " " + unit,
+                index, "/expected",
+                {{"actual", actual}, {"expected", expected}, {"tolerance", tolerance},
+                 {"unit", unit}, {"space", request["space"]}});
         auto report = request;
         report.remove("command");
         report["actual"] = actual;

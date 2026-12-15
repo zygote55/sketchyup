@@ -1,4 +1,5 @@
 #include "core/drawing_sheets.hpp"
+#include "core/drawing_item_lineage.hpp"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -244,6 +245,7 @@ Id createDrawingItem(Document &doc, Id sheet, DrawingItemData data) {
     auto item = std::make_shared<DrawingItemRecord>(DrawingItemRecord{
         id, sheet, static_cast<std::uint32_t>(drawingItemsOnSheet(doc, sheet).size()),
         std::move(data)});
+    validateAuthoredDrawingAnchors(*item);
     auto edit = sheetEdit("Create sheet item");
     edit.drawingItems.push_back({id, nullptr, item});
     doc.apply(std::move(edit), doc.revision());
@@ -255,6 +257,7 @@ void updateDrawingItem(Document &doc, Id id, DrawingItemData data) {
         return;
     auto after = std::make_shared<DrawingItemRecord>(*before);
     after->data = std::move(data);
+    validateAuthoredDrawingAnchors(*after, before.get());
     auto edit = sheetEdit("Update sheet item");
     edit.drawingItems.push_back({id, before, after});
     doc.apply(std::move(edit), doc.revision());

@@ -75,3 +75,26 @@ fingerprints, certification checks or assertions on arbitrary script expressions
 checks the final 2 × 3 × 1 m box, with 6 m³ volume, 22 m² area and exact bounds.
 R060's assembly recipes reuse this contract; their independent fixture checks must
 also verify unrelated record preservation and dimensions specific to each recipe.
+
+## Solid-pair clearance
+
+`assert.clearance` accepts distinct explicit geometry body IDs in `bodies` and
+a finite nonnegative `minimumDistance` in metres. It checks every pair in world
+space using the same solid-pair kernel as `geometry.clearance`. Each pair must
+be classified as separated and have a distance at least as large as the requested
+minimum. Contact within the kernel tolerance, interference and containment fail
+even when the requested minimum is zero. For example, two validated solids with
+a measured separation of 0.25 m satisfy a minimum of 0.25 m.
+
+The assertion shares the final private candidate, receipt ordering, outer batch
+requirement, and combined limits of 32 assertions and 16 distinct targets with
+`assert.measurement`. Clearance assertions share 128 pair examinations and
+1,000,000 units of triangle work per batch. An optional `pairBudget` can lower
+the limit for a single assertion. Unsupported solids, ambiguous geometry or
+exhausted clearance budgets return `MEASUREMENT_UNAVAILABLE` with the pair and
+reason. A determinate clearance violation returns `ASSERTION_FAILED` with the
+pair, classification and distance. Successful receipts include the requested
+minimum and `actual` pair distances in ascending body-ID order.
+
+External batches and transactions can use this assertion. The embedded
+assistant tool projection excludes it.

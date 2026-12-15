@@ -29,6 +29,8 @@ struct PurgeReport {
     // The changes of the one edit. Empty for a dry run and when nothing is unused.
     ChangeReport changes;
 };
+// Reports the candidates in dependency order without preparing or applying an edit.
+PurgeReport findUnusedRecords(const Document &doc, const PurgeOptions &options);
 // Removes, in one edit (one undo step), every unused definition, then every material that no body
 // and no remaining definition member names, then every asset that no remaining material, reference
 // image or edge stroke names. Each step reads what the earlier one left, so a removed definition

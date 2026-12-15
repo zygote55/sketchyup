@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <set>
 
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -28,12 +29,14 @@ class ScheduleNameDialog : public QDialog {
   public:
     ScheduleNameDialog(QWidget *parent, bool rename, const QString &current,
                        const std::set<QString> &taken, const QStringList &stored,
-                       const QString &limitNote = {});
+                       const QString &limitNote = {}, bool canPinArchitecture = false);
     QString name() const;
+    bool pinArchitecture() const;
     void showError(const QString &text);
 
   private:
     QLineEdit *name_{};
+    QCheckBox *pinArchitecture_{};
     QLabel *count_{}, *problem_{}, *error_{};
     QPushButton *save_{};
     std::set<QString> taken_;
