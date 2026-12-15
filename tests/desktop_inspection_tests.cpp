@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QOpenGLContext>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWindow>
@@ -165,8 +166,19 @@ int main(int argc, char **argv) {
         rejects("PERMISSION_DENIED", [&] {
             compact.executeCompactView("view.thumbnail", thumbnailArgs(), false);
         });
+        // A resize can leave Wayland temporarily unexposed. Wait for the new framebuffer
+        // before sampling the view stamp, which includes the window's exposure state.
+        const auto waitForResizedView = [&] {
+            QSignalSpy frames(&view, &QOpenGLWidget::frameSwapped);
+            view.update();
+            check(QTest::qWaitFor([&] {
+                      return !frames.isEmpty() && view.isVisible() &&
+                             window.windowHandle()->isExposed() && view.rendererReady();
+                  }),
+                  "Resized inspection viewport must present an exposed frame");
+        };
         view.setFixedSize(96, 72);
-        QCoreApplication::processEvents();
+        waitForResizedView();
         const auto small = compact.executeCompactView("view.thumbnail", thumbnailArgs(), true);
         check(small["width"] == small["sourceWidth"] && small["height"] == small["sourceHeight"],
               "Compact thumbnail never upscales a small physical framebuffer");
@@ -177,7 +189,7 @@ int main(int argc, char **argv) {
         check(tiny["width"] == 1 && tiny["height"] == 1, "Minimum thumbnail size is one pixel");
         view.setMinimumSize(0, 0);
         view.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        QCoreApplication::processEvents();
+        waitForResizedView();
 
         const auto privateEdit =
             std::make_shared<const Document::PreparedEdit>(doc.prepareEdit([&](Document &draft) {
