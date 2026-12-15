@@ -17,7 +17,7 @@ from compact_run import CompactOracle, HISTORY_LABEL, TASK_ID, check_draft
 from fixtures import digest, hash_bytes
 from matched_wire import BASELINE_REQUEST_BYTES, traffic
 from oracle import Rejected
-from run_matched import compare
+from run_matched import compare, compare_repetitions
 from transport import require
 
 
@@ -82,6 +82,27 @@ class DraftReads:
             data = (self.staged if staged else self.live)[target["body"]]
         return {"query": query, "documentId": self.document,
                 "revision": "9" if staged else self.revision, "data": data}
+
+
+def measured_profile(seal_name, other, seal, reads=0):
+    exchanges = [
+        {"name": "server/discover", "group": "startup", "localRoundTripNs": other},
+        {"name": "tools/list", "group": "startup", "localRoundTripNs": other},
+        {"name": "model.summary", "group": "startup", "localRoundTripNs": other},
+        {"name": seal_name, "group": "candidate", "localRoundTripNs": seal},
+        {"name": seal_name, "group": "probes", "localRoundTripNs": 100},
+        {"name": "save", "group": "probes", "localRoundTripNs": 200},
+    ]
+    exchanges.extend({"name": "inspect", "group": "candidate", "localRoundTripNs": 0}
+                     for _ in range(reads))
+    for exchange in exchanges:
+        exchange.update(requestBytes=1, responseBytes=1)
+    exchanges[1]["requestBytes"] = BASELINE_REQUEST_BYTES
+    totals = dict(calls=len(exchanges),
+                  requestBytes=sum(exchange["requestBytes"] for exchange in exchanges),
+                  responseBytes=len(exchanges))
+    wire = SimpleNamespace(exchanges=exchanges, totals=totals)
+    return {"correctness": "passed", "mcp": traffic([wire])}
 
 
 class MatchedTests(unittest.TestCase):
@@ -167,26 +188,8 @@ class MatchedTests(unittest.TestCase):
                 self.assert_bad_save(commit, {**save, "sha256": digest(self.output)})
 
     def test_candidate_seal_timing_excludes_probes_and_preserves_whole_workflow(self):
-        def profile(seal_name, other, seal):
-            exchanges = [
-                {"name": "server/discover", "group": "startup", "localRoundTripNs": other},
-                {"name": "tools/list", "group": "startup", "localRoundTripNs": other},
-                {"name": "model.summary", "group": "startup", "localRoundTripNs": other},
-                {"name": seal_name, "group": "candidate", "localRoundTripNs": seal},
-                {"name": seal_name, "group": "probes", "localRoundTripNs": 100},
-                {"name": "save", "group": "probes", "localRoundTripNs": 200},
-            ]
-            for exchange in exchanges:
-                exchange.update(requestBytes=1, responseBytes=1)
-            exchanges[1]["requestBytes"] = BASELINE_REQUEST_BYTES
-            totals = dict(calls=len(exchanges),
-                          requestBytes=sum(exchange["requestBytes"] for exchange in exchanges),
-                          responseBytes=len(exchanges))
-            wire = SimpleNamespace(exchanges=exchanges, totals=totals)
-            return {"correctness": "passed", "mcp": traffic([wire])}
-
-        full = profile("transaction.preview", other=10, seal=90)
-        compact = profile("model.preview", other=9, seal=10)
+        full = measured_profile("transaction.preview", other=10, seal=90)
+        compact = measured_profile("model.preview", other=9, seal=10)
         summary = compare([{"case": "replay", "full": full, "compact": compact}], 1)
         workload = summary["candidateWorkload"]
         self.assertEqual(workload["sealRoundTripNs"]["full"], 90)
@@ -196,6 +199,29 @@ class MatchedTests(unittest.TestCase):
         self.assertEqual(full["mcp"]["probes"]["calls"], compact["mcp"]["probes"]["calls"])
         self.assertTrue(summary["localRoundTripGatePassed"])
         self.assertFalse(summary["localRoundTripWithoutSealGatePassed"])
+
+    def test_repetitions_charge_slow_seals_and_require_every_scripted_pass(self):
+        full = measured_profile("transaction.preview", other=10, seal=90, reads=5)
+        compact = measured_profile("model.preview", other=9, seal=10)
+        good = [{"case": "replay", "full": full, "compact": compact}]
+        slow = deepcopy(good)
+        slow[0]["compact"] = measured_profile("model.preview", other=9, seal=160)
+        summary = compare_repetitions([good, slow, good], 1)
+        self.assertEqual(summary["candidateWorkload"]["localRoundTripNs"]["compact"], 261)
+        self.assertEqual(summary["repetitions"][1]["sealRoundTripNs"]["compact"], 160)
+        self.assertFalse(summary["localRoundTripGatePassed"])
+        self.assertTrue(summary["scriptedCallTargetMet"])
+
+        extra_calls = deepcopy(good)
+        extra_calls[0]["compact"] = measured_profile("model.preview", other=9, seal=10, reads=3)
+        summary = compare_repetitions([good, extra_calls, good], 1)
+        self.assertTrue(summary["localRoundTripGatePassed"])
+        self.assertGreater(summary["candidateWorkload"]["calls"]["reductionPercent"], 30)
+        self.assertFalse(summary["scriptedCallTargetMet"])
+
+        failed = deepcopy(good)
+        failed[0]["compact"]["correctness"] = "failed"
+        self.assertFalse(compare_repetitions([good, failed, good], 1)["correctnessGatePassed"])
 
 
 if __name__ == "__main__":

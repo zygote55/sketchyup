@@ -199,6 +199,44 @@ def compare(rows, suite_size):
     }
 
 
+def compare_repetitions(runs, suite_size):
+    if len(runs) == 1:
+        return compare(runs[0], suite_size)
+    # Charge every exchange, including slow seals. Only elapsed times are pooled
+    # for gating. A failure of any deterministic check fails the entire series.
+    summary = compare([row for run in runs for row in run], suite_size * len(runs))
+    summary["repetitions"] = []
+    for run in runs:
+        result = compare(run, suite_size)
+        checks = {key: result[key] for key in ("completeSuiteSelected", "correctnessGatePassed",
+                                               "discoveryGatePassed", "scriptedCallTargetMet")}
+        for key, passed in checks.items():
+            summary[key] &= passed
+        summary["repetitions"].append({
+            **checks,
+            "localRoundTripNs": result["candidateWorkload"].get("localRoundTripNs"),
+            "sealRoundTripNs": result["candidateWorkload"].get("sealRoundTripNs"),
+        })
+    return summary
+
+
+def measure_suite(cli, history, suite, requested, repeat, repetitions):
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="sketchyup-r156-") as temporary:
+        for index, case in enumerate(suite["cases"]):
+            if requested and case["name"] not in requested:
+                continue
+            directory = Path(temporary) / case["name"]
+            directory.mkdir(mode=0o700)
+            order = ("full", "compact") if (index + repeat) % 2 == 0 else ("compact", "full")
+            row = measure_case(cli, history, directory, suite, case, order)
+            if repetitions > 1:
+                row["repetition"] = repeat + 1
+            rows.append(row)
+            print(json.dumps(row, sort_keys=True), flush=True)
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
@@ -206,7 +244,11 @@ def main():
     parser.add_argument("--case", action="append", help="Run selected frozen cases for diagnosis")
     parser.add_argument("--require-nonseal-target", action="store_true",
                         help="Also require 30%% lower RTT after removing both profiles' seal calls")
+    parser.add_argument("--repetitions", type=int, default=1,
+                        help="Run a fixed number of matched suites and gate the combined RTT")
     args = parser.parse_args()
+    if args.repetitions < 1:
+        parser.error("--repetitions must be positive")
     require(digest(full.SUITE_PATH) == full.SUITE_SHA256, "Frozen suite changed")
     suite = json.loads(full.SUITE_PATH.read_bytes())
     require(suite["version"] == 1 and suite["protocolVersion"] == BASELINE_PROTOCOL,
@@ -215,18 +257,9 @@ def main():
     requested = set(args.case or ())
     require(requested <= {case["name"] for case in suite["cases"]}, "Unknown frozen case")
     cli, history = args.cli.resolve(strict=True), args.history.resolve(strict=True)
-    rows = []
-    with tempfile.TemporaryDirectory(prefix="sketchyup-r156-") as temporary:
-        for index, case in enumerate(suite["cases"]):
-            if requested and case["name"] not in requested:
-                continue
-            directory = Path(temporary) / case["name"]
-            directory.mkdir(mode=0o700)
-            order = ("full", "compact") if index % 2 == 0 else ("compact", "full")
-            row = measure_case(cli, history, directory, suite, case, order)
-            rows.append(row)
-            print(json.dumps(row, sort_keys=True), flush=True)
-    summary = compare(rows, len(suite["cases"]))
+    runs = [measure_suite(cli, history, suite, requested, repeat, args.repetitions)
+            for repeat in range(args.repetitions)]
+    summary = compare_repetitions(runs, len(suite["cases"]))
     print(json.dumps(summary, sort_keys=True), flush=True)
     # The roadmap measures complete workflows. Always report the separate
     # sensitivity analysis so sealing costs cannot be mistaken for wire savings.

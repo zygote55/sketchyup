@@ -1579,7 +1579,7 @@ if(SKETCHYUP_BUILD_CLI)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_evaluation_v1/test_matched.py")
     add_test(NAME agent_evaluation_matched_v1 COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_evaluation_v1/run_matched.py"
-      --cli $<TARGET_FILE:sketchyup-cli> --history $<TARGET_FILE:agent_evaluation_history>)
+      --repetitions 3 --cli $<TARGET_FILE:sketchyup-cli> --history $<TARGET_FILE:agent_evaluation_history>)
     set_tests_properties(agent_evaluation_matched_v1 PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
     add_test(NAME agent_evaluation_oracle_v1 COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_evaluation_v1/test_oracle.py"

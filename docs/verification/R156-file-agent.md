@@ -25,6 +25,15 @@ for n in 1 2 3; do
 done
 ```
 
+For 1.15 CI, CTest invokes the runner once with `--repetitions 3`. Each
+repetition starts in a fresh directory and reverses the previous order of
+the profiles for each case. Correctness, discovery and the 30% call reduction
+must pass in every repetition. The latency check compares the sum of all
+three compact runs with the sum of all three full runs and requires at least
+a 30% reduction. Every measured call counts, including slow seals. The JSON
+summary reports each repetition’s total and seal timings alongside the
+combined result. The standalone runner still defaults to one pass.
+
 The CLI and history witness came from the same CLI-only build.
 The [v1 task manifest](../../tests/agent_evaluation_v1/suite.json)
 SHA-256 was `e7bdcca3f1abc321bb05d50ab34593bab5e94abdd773cfec7ee5316e1d0c1562`.
