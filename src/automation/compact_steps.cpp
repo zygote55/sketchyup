@@ -546,7 +546,7 @@ void Preparation::checkArchitectureChanges(const Document &candidate, qsizetype 
     if (!architectureBefore_)
         return;
     const auto &before = *architectureBefore_;
-    const auto name = batch_.steps[index].toObject()["input"].toObject()["command"];
+    const auto name = batch_.steps[index].toObject()["input"].toObject().value("command").toString();
     const QString field = name == "wall.slide" ? "/wall"
                           : name == "wall.opening.set" ? "/placement" : "/placements";
     std::set<Id> affected, moved;
@@ -583,7 +583,7 @@ void Preparation::checkArchitectureChanges(const Document &candidate, qsizetype 
 }
 
 void Preparation::rejectArchitectureFailure(qsizetype index, const std::runtime_error &error) const {
-    const auto name = batch_.steps[index].toObject()["input"].toObject()["command"];
+    const auto name = batch_.steps[index].toObject()["input"].toObject().value("command").toString();
     if (name != "layout.distribute" && name != "wall.slide" && name != "wall.opening.set")
         return;
     const auto *parameter = dynamic_cast<const ComponentParameterError *>(&error);

@@ -556,7 +556,7 @@ void checkContracts(const QString &root) {
     call("section.describe", {{"section", setupResult["createdSections"].toArray()[0]}});
     call("annotation.describe", {{"annotation", setupResult["createdAnnotations"].toArray()[0]}});
     const auto presets = call("document.inventory", {{"kind", "render_preset"}})["data"].toObject();
-    const auto preset = presets["items"].toArray()[0].toObject()["ref"].toObject()["id"];
+    const auto preset = presets["items"].toArray()[0].toObject()["ref"].toObject().value("id");
     call("render_preset.describe", {{"preset", preset}});
     draft = begin();
     append = draft;
@@ -568,7 +568,7 @@ void checkContracts(const QString &root) {
     call("transaction.commit", {{"requestId", seal["requestId"]}, {"payloadHash", seal["payloadHash"]}});
     state = call("session.describe");
     const auto paths = call("document.inventory", {{"kind", "camera_path"}})["data"].toObject();
-    const auto path = paths["items"].toArray()[0].toObject()["ref"].toObject()["id"];
+    const auto path = paths["items"].toArray()[0].toObject()["ref"].toObject().value("id");
     call("camera_path.describe", {{"path", path}});
     call("presentation.describe", {{"path", path}, {"presets", QJsonArray{preset}}});
 
@@ -587,7 +587,7 @@ void checkContracts(const QString &root) {
     const auto sheetRecords = commitDrawingCommands(QJsonArray{QJsonObject{
         {"command", "drawing_sheet.create"}, {"name", "Contract sheet"},
         {"paper", QJsonObject{{"widthMm", 420}, {"heightMm", 297}}}}});
-    const auto sheet = sheetRecords["createdDrawingSheets"].toArray()[0];
+    const auto sheet = sheetRecords["createdDrawingSheets"].toArray().at(0);
     call("drawing_sheet.describe", {{"sheet", sheet}});
     call("drawing_sheets.export_preflight", {}, "UNAVAILABLE_CONTEXT");
     const auto drawing = commitDrawingCommands(QJsonArray{QJsonObject{
@@ -595,7 +595,7 @@ void checkContracts(const QString &root) {
         {"source", QJsonObject{{"kind", "scene"}, {"scene", scenes[0]}}},
         {"frame", QJsonObject{{"xMm", 20}, {"yMm", 20}, {"widthMm", 200}, {"heightMm", 150}}},
         {"scaleDenominator", 50}}});
-    const auto view = drawing["createdDrawingViews"].toArray()[0];
+    const auto view = drawing["createdDrawingViews"].toArray().at(0);
     call("drawing_view.describe", {{"view", view}});
 
 
@@ -618,13 +618,13 @@ void checkContracts(const QString &root) {
             {"target", QJsonObject{{"kind", "view"}, {"view", view},
                 {"anchor", QJsonObject{{"kind", "edge"}, {"body", edge["body"]},
                                        {"edge", edge["id"]}, {"fraction", 0.5}}}}}}}}});
-    const auto item = items["createdDrawingItems"].toArray()[0];
+    const auto item = items["createdDrawingItems"].toArray().at(0);
     call("drawing_item.describe", {{"item", item}});
     call("drawing_item.reattach_candidates", {{"item", item}});
     const auto definitionsPage = call("document.inventory", {{"kind", "definition"}})["data"].toObject();
-    const auto definition = definitionsPage["items"].toArray()[0].toObject()["ref"].toObject()["id"];
+    const auto definition = definitionsPage["items"].toArray()[0].toObject()["ref"].toObject().value("id");
     const auto placements = call("component.instances", {{"definition", definition}})["data"].toObject();
-    const auto placement = placements["items"].toArray()[0].toObject()["ref"].toObject()["body"];
+    const auto placement = placements["items"].toArray()[0].toObject()["ref"].toObject().value("body");
     call("component_parameters.describe", {{"definition", definition}});
     call("component_parameters.evaluate", {{"definition", definition}});
     call("component_parameters.values", {{"body", placement}});

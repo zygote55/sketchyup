@@ -182,7 +182,7 @@ void scheduleLifecycle(const QTemporaryDir &folder) {
     doc.setDisplayUnits(DisplayUnit::Millimeters);
     const auto mm = report(doc, pinned);
     const auto units = mm["metadata"].toObject()["units"].toObject();
-    const auto area = byId(mm["architecture"].toObject()["rooms"].toArray(), leftId)["netArea"];
+    const auto area = byId(mm["architecture"].toObject()["rooms"].toArray(), leftId).value("netArea");
     // Full precision rounds in display units. Converting a footprint to mm² can expose
     // the last few bits of the area computed from the projected vertices.
     check(units["length"] == "mm" && units["area"] == "mm2" &&

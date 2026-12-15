@@ -244,7 +244,7 @@ void verifyComparison(const QJsonObject &comparison, const QJsonObject &base) {
     const auto row = [&](const QString &kind, const QString &field, const QJsonValue &key) {
         for (const auto &value : changes) {
             const auto entry = value.toObject();
-            const auto name = field == "id" ? entry["id"] : entry["after"].toObject()[field];
+            const auto name = field == "id" ? entry["id"] : entry["after"].toObject().value(field);
             if (entry["kind"] == kind && name == key)
                 return entry;
         }
@@ -253,8 +253,8 @@ void verifyComparison(const QJsonObject &comparison, const QJsonObject &base) {
     };
     const auto left = row("instance", "name", "Window A");
     const auto right = row("instance", "name", "Window B");
-    const auto oldDefinition = left["before"].toObject()["definitionId"];
-    const auto newDefinition = left["after"].toObject()["definitionId"];
+    const auto oldDefinition = left["before"].toObject().value("definitionId");
+    const auto newDefinition = left["after"].toObject().value("definitionId");
     check(left["scope"] == "instance" && left["change"] == "updated" && oldDefinition != newDefinition &&
               left["after"].toObject()["uniqueDefinition"] == true &&
               right["change"] == "unchanged" && right["before"] == right["after"] &&

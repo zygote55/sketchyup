@@ -169,7 +169,7 @@ int run(int argc, char **argv) {
 #endif
     // Keep the versioned configuration closed to additional font paths and includes.
     if (fontBytes.isEmpty() || fontDigest.toHex() != expectedDigest ||
-        configDigest.toHex() != "1a0ea598248481e9d27f54bc8b0e80ecf915b8377673a93e0e5ad150aeba291b")
+        configDigest.toHex() != "c7d76aa8e5f445404aa859b1d8299cbb05e544f6938941e3546e09eb2fccd651")
         return refuse(Error::fonts);
 
     qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", QFile::encodeName(platforms));
