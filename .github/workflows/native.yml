@@ -611,8 +611,11 @@ jobs:
         run: |
           cmake -S . -B build/configure-desktop-no-cli -G Ninja -DSKETCHYUP_BUILD_DESKTOP=ON -DSKETCHYUP_BUILD_CLI=OFF -DBUILD_TESTING=ON
       - name: Configure and build
+        # Static desktop fixtures repeat the same DWARF in every executable. Discard it
+        # at link time so the build fits before packing. Keep Debug compilation and
+        # function symbols for the same stack traces as the packed test binaries.
         run: |
-          cmake --preset dev
+          cmake --preset dev -DCMAKE_EXE_LINKER_FLAGS_DEBUG=-Wl,--strip-debug
           cmake --build --preset dev --parallel 4
       - name: Compiler cache statistics
         if: always()
@@ -626,14 +629,9 @@ jobs:
           path: /ccache
           key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
       - name: Pack the development build tree
-        # Executables, CTest files and generated data, with debug sections stripped:
-        # the unstripped tree is about 37 GB (see the script). The objects and the static
-        # archives no test reads go first: they are never packed, no later step of this job
-        # builds, and with them on disk the stripped copy and the archive no longer fit the
-        # runner. An archive a CTest file names (parameter_expression_symbols runs nm on one)
-        # stays. The ELF files then lose their debug sections in place, as the packed copies
-        # do, so the unstripped tree and its stripped copy never share the disk; this job's
-        # later test steps run the same stripped executables the native test jobs unpack.
+        # Free space for the archive and its staging copy. Keep any static archive
+        # CTest names (parameter_expression_symbols runs nm on one). Strip remaining
+        # ELF debug sections in place so local and downstream tests use the same files.
         run: |
           find build/dev -name '*.o' -type f -delete
           find build/dev -name 'CTestTestfile.cmake' -exec cat {} + > /tmp/ctest-files.txt
