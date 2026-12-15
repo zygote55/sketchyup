@@ -74,6 +74,7 @@ class ClearanceDialog : public QDialog {
         previous_->setObjectName("clearancePrevious");
         next_ = buttons->addButton("&Next page", QDialogButtonBox::ActionRole);
         next_->setObjectName("clearanceNext");
+        buttons->button(QDialogButtonBox::Close)->setDefault(true);
         layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(this, &QDialog::finished, &view_, [&view] { view.setClearancePair(); });

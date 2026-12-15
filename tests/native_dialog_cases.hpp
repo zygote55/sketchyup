@@ -441,6 +441,30 @@ inline std::vector<Case> cases(Context &ctx) {
     std::vector<Case> all;
     const auto add = [&](Case c) { all.push_back(std::move(c)); };
     const auto fileDialog = [](const QString &title) { return kind<QFileDialog>(title); };
+    add({"wall-plan", "modeling", "Wall plan", "Draw > Wall plan… (palette)", fresh,
+         viaPalette("Wall plan…"), named("wallPlanDialog"), Enter::Disabled, ""});
+    // Exercise selection-dependent commands with three independent, measured placements.
+    const auto selectFurniture = [](Context &context) {
+        load(context, source("examples/architecture-plan.sketchyup"));
+        SelectionSet selection;
+        for (const auto *name : {"West Bench", "Middle Cabinet", "East Chest"})
+            selection.insert({bodyNamed(context.window, name), SelectionKind::Body, 0});
+        context.window.viewport()->selectEntities(selection);
+    };
+    add({"clearance", "modeling", "Check clearance", "Edit > Check clearance… (palette)",
+         selectFurniture, viaPalette("Check clearance…"), named("clearanceDialog"),
+         Enter::Closes, "Close"});
+    add({"layout-align", "modeling", "Align placements", "Edit > Align placements… (palette)",
+         selectFurniture, viaPalette("Align placements…"), named("placementLayoutDialog"),
+         Enter::Disabled, "Align"});
+    add({"layout-distribute", "modeling", "Distribute equal gaps",
+         "Edit > Distribute equal gaps… (palette)", selectFurniture,
+         viaPalette("Distribute equal gaps…"), named("placementLayoutDialog"),
+         Enter::Disabled, "Distribute"});
+    add({"mcp-consent", "modeling", "Local MCP connection",
+         "View > Local &MCP Inspect or Propose… (palette)", fresh,
+         viaPalette("Local &MCP Inspect or Propose…"), named("mcpInspectDialog"),
+         Enter::Closes, "Cancel"});
     // ---------------------------------------------------------------- app ----------
     add({"drawing-plane", "settings", "Drawing plane",
          "Draw > Drawing plane > Custom plane… (palette)", fresh, viaPalette("Custom plane…"),

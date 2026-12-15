@@ -20,6 +20,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <algorithm>
@@ -354,6 +355,11 @@ class WallPlanDialog final : public QDialog {
         body->addLayout(drawing, 3);
         tabs_ = new QTabWidget(this);
         tabs_->setObjectName("wallPlanTabs");
+        // The bar is the keyboard stop for the whole tab widget.
+        tabs_->setFocusPolicy(Qt::NoFocus);
+        tabs_->tabBar()->setFocusPolicy(Qt::TabFocus);
+        tabs_->setAccessibleName("Wall plan tools");
+        tabs_->tabBar()->setAccessibleName("Wall plan tools");
         body->addWidget(tabs_, 2);
         layout->addLayout(body, 1);
 
@@ -449,6 +455,7 @@ class WallPlanDialog final : public QDialog {
 
     QFormLayout *addPage(const QString &name) {
         auto *scroll = new QScrollArea;
+        scroll->setAccessibleName(QString(name).remove('&') + " settings");
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setWidgetResizable(true);
         auto *panel = new QWidget;

@@ -13,12 +13,14 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWindow>
 #include <cmath>
 #include <future>
 #include <iostream>
+#include <source_location>
 using namespace sketchy;
 void check(bool ok, const char *message) {
     if (!ok)
@@ -77,10 +79,17 @@ struct Client {
               "Graceful bridge exit");
     }
 };
-QJsonObject content(const QJsonObject &reply) {
-    check(!reply.contains("error") && !reply["result"].toObject()["isError"].toBool(),
-          "Successful tool reply");
-    return reply["result"].toObject()["structuredContent"].toObject();
+QJsonObject content(const QJsonObject &reply,
+                    const std::source_location &call = std::source_location::current()) {
+    const auto result = reply["result"].toObject();
+    if (reply.contains("error") || result["isError"].toBool()) {
+        const auto error = reply.contains("error") ? reply["error"].toObject()
+                                                   : result["structuredContent"].toObject();
+        const auto detail = QJsonDocument(error).toJson(QJsonDocument::Compact);
+        throw std::runtime_error("Unexpected MCP failure at line " + std::to_string(call.line()) +
+                                 ": " + detail.toStdString());
+    }
+    return result["structuredContent"].toObject();
 }
 QJsonObject failure(const QJsonObject &reply, const char *code) {
     const auto result = reply["result"].toObject();
@@ -493,6 +502,13 @@ int main(int argc, char **argv) {
               }),
               "Reopening same identity closes old document session scope");
         check(window.isVisible(), "Scope replacement does not close window");
+        // The old listener can shut down before Wayland presents the replacement model.
+        // Capture only after the reopened viewport has drawn a frame at the current scale.
+        QSignalSpy frames(&view, &QOpenGLWidget::frameSwapped);
+        view.update();
+        check(QTest::qWaitFor([&] {
+            return !frames.isEmpty() && window.windowHandle()->isExposed() && view.rendererReady();
+        }), "Reopened viewport presented a frame");
         compactDesktop(window, files);
         std::cout << "Native MCP selection, scope, subscriptions, EOF and resource bounds passed; "
                      "platform="
