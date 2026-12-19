@@ -1,0 +1,6 @@
+[
+  {"command":"wall.slide","wall":{"name":"Shared Divider"},"distance":-1},
+  {"command":"layout.distribute","placements":[{"name":"West Bench"},{"name":"Middle Cabinet"},{"name":"East Chest"}],"frame":"0","axis":"x","start":{"name":"West Bench"},"end":{"name":"East Chest"}},
+  {"command":"assert.measurement","body":{"name":"Middle Cabinet"},"space":"world","metric":"dimensions","expected":[1,0.5,0.9],"tolerance":0.000001},
+  {"command":"assert.clearance","bodies":[{"name":"West Bench"},{"name":"Middle Cabinet"},{"name":"East Chest"}],"minimumDistance":0.375}
+]

@@ -1,6 +1,8 @@
 # Pull request roadmap
 
-Status: M0–M6 gates passed; the M7 presentation checkpoint, the M8 exchange and extensibility gate and the M9 release-hardening gate are accepted. M9 is accepted at the 1.0.0 release candidate, and 1.0.0 is released. The first M10 release, F01 as 1.1.0, is released ([record](verification/F01-1.1.0.md)); the 1.1.1 patch release, which fixes D-036, is released ([record](verification/F01a-1.1.1-patch.md)); the second M10 release, F02 as 1.2.0, is released ([record](verification/F02-1.2.0.md)); the third, F03 as 1.3.0, is released ([record](verification/F03-1.3.0.md)). Updated: 2026-10-22.
+Status: M0–M9 accepted. M10 has shipped through [1.9.0](verification/G-1.9.0.md).
+**In progress** · [R120–R160](#post-190-roadmap) (proposed 2026-12-12, revised 2026-12-13).
+The first group has [local test results](verification/R123-local-diagnostics.md).
 
 This is the execution breakdown of the [build plan](BUILD_PLAN.md),
 [scope matrix](SCOPE.md), [UX design and mockups](UX_DESIGN.md), and
@@ -45,8 +47,8 @@ Implementation evidence is linked below. Roadmap identifiers are never GitHub PR
    a green full tier at the release-candidate commit; the nightly full run on `main`
    catches regressions in between.
 
-This roadmap contains 108 entries: 89 through the 1.0 gate and
-19 for expanded workflows/conditional compatibility. All 73 scope rows
+This roadmap contains 160 parent entries: 89 through the 1.0 gate,
+30 from R090 through R119 and 41 proposed after 1.9.0. All 82 scope rows
 are covered in the [traceability table](#scope-to-pr-coverage).
 
 ## Active implementation slices
@@ -131,7 +133,8 @@ manual outcomes, measured budgets and remaining issues. The M0 record exists; la
 | M7 | [R061](#r061)–[R072](#r072) | Presentation, annotations, sections, rendering and scene handoff | Presentation alpha |
 | M8 | [R073](#r073)–[R081](#r081) | Document/exchange formats, extensions, libraries and shipped AI instructions | Feature-complete Core beta candidate |
 | M9 | [R082](#r082)–[R089](#r089) | All Core rows, platform/performance/provider/package evidence and no release-blocking defects | Native editor 1.0; ecosystem gaps disclosed |
-| M10 | [R090](#r090)–[R110](#r110) | Separate Extended releases and conditional compatibility decisions | Expanded parity; no unsupported compatibility claims |
+| M10 | [R090](#r090)–[R119](#r119) | Separate Extended releases and conditional compatibility decisions | Expanded parity through 1.9.0; no unsupported compatibility claims |
+| M10 · proposed | [R120](#r120)–[R160](#r160) | Automation reliability, compact file agent, human layout, embedded assistant, visual/desktop review and conditional connected plans | [Seven proposed release groups](BUILD_PLAN.md#post-190-plan) (proposed 1.9.1–1.15), each gated separately |
 
 M5 deliberately uses inner/outer wall loops rather than requiring the M6 Offset
 tool, and a supported recipe rather than the later generic hosted-component
@@ -1682,6 +1685,620 @@ Recorded 2026-10-28 from the owner's decisions on the 1.4.0 release documents. N
 6. **buildingSMART hosted validation of the IFC export** (owner decision 10): the owner runs the hosted service on the six export goldens. The export has passed the local rules only ([R097.f](verification/R097f-ifc-exchange.md)).
 7. **A STEP entity cap and its geometry threads** (parent decision, 2026-10-28, R098.h): ADR 0172 §6 names a 2,000,000-entity cap and four geometry threads. The STEP import has no entity cap (the 128 MiB input limit and the helper's 4 GiB and 120 s limits bound a file), and the pinned OCCT build meshes on one thread ([R098.d](verification/R098d-step-exchange.md)). **Done:** [PR #525](https://github.com/zygote55/sketchyup/pull/525) (R098.k): the cap is built; the threads were measured and not built, since parallel meshing gives identical output and no speed-up on the 100-sphere model, so the STEP mode keeps one thread ([R098d section 15](verification/R098d-step-exchange.md#15-r098k-the-step-entity-cap-and-the-step-geometry-threads-2026-10-29), [ADR 0172](decisions/0172-step-exchange-subset.md) section 6).
 
+<a id="post-190-roadmap"></a>
+
+### M10 — Agent workflows and architectural editing
+
+Proposed 2026-12-12, revised 2026-12-13, following [1.9.0](verification/G-1.9.0.md).
+See the [build plan](BUILD_PLAN.md#post-190-plan) for the reference edit,
+permissions, benchmark targets, patch freeze policy and deferrals, and
+[scope matrix](SCOPE.md#post-190-scope) for acceptance. All versions below
+(proposed 1.9.1 through 1.15) are proposals, not release commitments;
+building-related groups (proposed 1.14 and 1.15) are conditioned on [R160](#r160)
+format and geometry evidence. Local implementation and review do not imply a merged PR.
+Use the [review contract](#pr-opening-and-review-contract) when starting a row.
+Each heading is a suggested PR title. Higher PR numbers (`R152`–`R160`) are
+stable decision, benchmark or conditional adapter entries that may be
+prerequisites of lower-numbered implementation rows.
+
+**Start with [R120](#r120).** Reproduce the offline audit and pin discovery
+bytes and assistant schema hashes before changing behavior. Then run
+[R121](#r121) and [R122](#r122) independently and close proposed 1.9.1 with
+[R123](#r123). Start [R134](#r134)'s deterministic evaluation harness
+immediately after [R120](#r120), independently of proposed 1.12, so compact
+edit acceptance ([R130](#r130)) and the matched benchmark ([R156](#r156)) can
+use it before proposed 1.10 closes.
+
+| Proposed group | Scope and PRs | Parallel overlap | Join point |
+| --- | --- | --- | --- |
+| Proposed 1.9.1 (patch) | A09 · [R120–R123](#r120) | [R121](#r121) validation and [R122](#r122) labels after [R120](#r120) | [R123](#r123) walkthrough and client/version handshake matrix |
+| Proposed 1.10 | A10–A11 · [R124–R133](#r124), [R152–R157](#r152) (uses early [R134](#r134)) | [R124](#r124)–[R126](#r126), [R134](#r134), [R152](#r152), [R154](#r154), [R155](#r155) in parallel after baseline/matrix | [R127](#r127) + [R152](#r152)/[R154](#r154)/[R155](#r155) → [R128](#r128) → [R153](#r153) (conditional), [R129](#r129), [R131](#r131), [R157](#r157) → [R130](#r130) → [R156](#r156) → [R132](#r132) → [R133](#r133) |
+| Proposed 1.11 | F08 · [R144–R145](#r144) | Runs in parallel with any agent or architecture track | [R144](#r144) → [R145](#r145) (`R145.a` → `R145.b`), independently shippable |
+| Proposed 1.12 | A12 · [R134–R136](#r134) | [R134](#r134) starts right after [R120](#r120); [R135](#r135) overlaps 1.10 client/skill work once [R127](#r127), [R134](#r134) and [R154](#r154) land | [R135](#r135) → [R136](#r136) (decoupled from [R133](#r133)) |
+| Proposed 1.13 | A13–A14 · [R137–R143](#r137), [R158–R159](#r158) | [R158](#r158) headless render ADR and [R159](#r159) desktop lifecycle ADR in parallel after prerequisites | [R137](#r137)/[R138](#r138) → [R139](#r139) and [R140](#r140) → [R141](#r141), joined with [R142](#r142) at [R143](#r143) (decoupled from [R136](#r136)) |
+| Proposed 1.14 (conditional on [R160](#r160)) | F09 · [R160](#r160), [R146–R148](#r146) | [R160](#r160) ADR & spike can start immediately on 1.9.0 in parallel with agent tracks | [R160](#r160) → [R146](#r146) (`a`–`c`) → [R147](#r147) (`a`–`b`) → [R148](#r148) (`a`–`b`) |
+| Proposed 1.15 (conditional on [R160](#r160)/F09) | F10 · [R149–R151](#r149) | [R149](#r149) (`a`–`b`) and [R150](#r150) (`a`–`b`) proceed once [R148](#r148) lands | [R143](#r143), [R145](#r145), [R150](#r150) → [R151](#r151) |
+
+**Integration rules and patch freeze policy.**
+- **Land dependencies first.** Early fixtures, spikes and ADRs may overlap
+  release groups; never merge a later group's runtime or schema changes into an
+  earlier RC.
+- **Separate patch and minor development.** The owner chose a standalone
+  1.9.1 patch on 2026-12-13. Keep its schemas and format unchanged under
+  [ADR 0162](decisions/0162-release-versioning.md). Develop 1.10 in isolation
+  and keep its API and schema changes off `main` until the patch release
+  branch is cut and frozen.
+- **Track isolation and live provider rules.** No release gate may wait on a
+  different track's new live provider integration (`R133 → R136` and
+  `R136 → R143` are intentionally absent). Preserve fresh owner approval before
+  any live provider run; never configure user clients or issue live network
+  calls automatically.
+- **Byte-pinned embedded assistant before [R135](#r135).** Preserve the
+  [transaction contract](decisions/0025-transaction-dispatch.md) and existing
+  full API. Keep new external operations, [R124](#r124)'s `terrain` kind enum
+  and [R127](#r127)'s enriched descriptions/output schemas out of the embedded
+  assistant via separate transport projections. Check `assistant_tool_surface`
+  byte hashes pinned in [R120](#r120) on every registry change; [R135](#r135)–[R136](#r136)
+  own the deliberate assistant schema and corpus updates.
+- **M10 acceptance and governance.** For each proposed group, add its
+  walkthrough and frozen inputs to [M10 acceptance](M10_ACCEPTANCE.md) before
+  RC freeze. Every row in the group must pass. Record the RC, evidence and
+  remaining limits in a separate verification record; a proposed version never
+  authorizes a tag, publication, live provider run or client edit.
+
+**First verification loop.** With a development build, run the focused suites
+below, then add the row's new cases and installed-process replay. Keep the
+provider offline for this loop. Repeat affected native workflows on the
+[UX matrix](#ux-coverage-and-review-fixtures).
+
+```sh
+ctest --test-dir build/dev --output-on-failure -R '^(mcp|automation_audit|automation_session|transaction_dispatch|inspection|model_recipes|terrain_import|purge_unused|shipped_recipes|tool_reference_drift|assistant_tool_surface)$'
+python3 scripts/generate-api-schemas.py --root . --cli build/dev/sketchyup-cli --app build/dev/sketchyup --check
+```
+
+### Proposed 1.9.1 · Diagnostics and early client tests (A09)
+
+<a id="r120"></a>
+
+#### R120 — Reproduce the automation audit, pin discovery bytes and assistant hashes
+
+**Status:** [Reproduced locally](verification/R120-automation-audit.md). **Track:** Automation tests. **Scope:** A09. **UX:** —.
+
+**Requires:** [R042](#r042), [R043](#r043), [R081](#r081).
+
+**Build:** Drive the installed CLI from a temporary directory. Reuse the shipped room, terrain DEM and an unused swatch. Capture compact requests, wire sizes, normalized responses and saved-model checks for script, session and MCP. Record the exact pinned headless MCP `tools/list` request, request ID, protocol version and LF-terminated byte count (audit baseline 242,040 bytes), plus the pinned 1.9.0 embedded assistant schema/surface SHA-256 hashes (`assistant_tool_surface`). Add offline protocol/handshake probes (including `initialize` vs `server/discover`) without editing client configs or making live network calls. Separate known 1.9.0 limitations from passing conformance tests.
+
+**Verify:** Reproduce the two failed preflights, terrain filter, labels and five ambiguous errors offline. Record the audit baseline of 67 headless tools, 56 fallback descriptions, zero output schemas, exact discovery bytes and pinned assistant hashes; do not freeze deficiencies as requirements. Verify the successful resize, abort, stale revision, duplicate commit and saved copy without modifying the input.
+
+<a id="r121"></a>
+
+#### R121 — Report the failing field in a command or nested query
+
+**Status:** [Implemented locally](verification/R123-local-diagnostics.md). **Track:** Validation. **Scope:** A09. **UX:** —.
+
+**Requires:** [R120](#r120).
+
+**Build:** In the shared validator, use the command or query discriminator to diagnose a failed union. Preserve strict validation, existing v1 error codes and v1 response shape verbatim so current clients do not break. Include the command index, JSON field path and permitted values or bounds in the diagnostic message without echoing arbitrary input.
+
+**Verify:** Distinguish 1400 m width, definition scope, numeric body ID, unknown command and extra field while asserting exact v1 error codes and unchanged schemas. A missing nested target identifies its path. Correct each on the same untouched draft; existing valid scripts, schemas and pinned assistant hashes still pass.
+
+<a id="r122"></a>
+
+#### R122 — Preserve Window A and Window B instance labels
+
+**Status:** [Implemented locally](verification/R123-local-diagnostics.md). **Track:** Recipes. **Scope:** A09. **UX:** —.
+
+**Requires:** [R120](#r120), [R047](#r047).
+
+**Build:** Give the first placement its own name after creating the shared definition in `model_recipes.cpp`. Preserve definition identity, slot metadata and previously saved names. Explicitly account for the visible `Window A`/`Window B` label change in affected golden fixtures and provider corpus input hashes/expectations without mutating already-saved legacy fixtures or expanding assistant schemas. Do not use labels as keys.
+
+**Verify:** A recursive search finds one of each on new rooms before and after reload. Resize and adopt the old fixture labeled “Recipe window” without renaming it. Verify updated goldens, corpus input metadata and shared vs instance-only edits; confirm assistant tool schemas remain byte-pinned.
+
+<a id="r123"></a>
+
+#### R123 — Publish a tested connection walkthrough, real client handshake matrix and known limits
+
+**Status:** [Walkthrough tested locally](verification/R123-local-diagnostics.md) and [client matrix recorded](verification/R123-client-handshakes.md). **Track:** Documentation and QA. **Scope:** A09. **UX:** —.
+
+**Requires:** [R121](#r121), [R122](#r122).
+
+**Build:** Update the agent and CLI guides with an actual stdio discovery exchange, version metadata, private outcomes setup and save/reconnect sequence. Produce an early real client/version handshake matrix targeting **Claude Code, Codex and Cursor** by recording observed handshake behavior, exact client versions, protocol versions and failures (such as initialize-only refusal under [ADR 0028](decisions/0028-local-mcp.md)) without assuming support or mutating user client configurations. Explain that the existing headless preset builds the core only, and document the script-only preflight workarounds and terrain filter limitation until R124–R125.
+
+**Verify:** Replay the walkthrough examples with a clean installed CLI. Record exact tested client versions and observed handshake results (or explicitly record any unavailable client as untested, never assumed). Compare generated artifacts to the registry and verify zero patch-level schema, format or assistant-hash changes.
+
+### Proposed 1.10 · External file agent (A10–A11)
+
+[R134](#r134)'s deterministic evaluation harness (listed under proposed 1.12) starts immediately after [R120](#r120) and is required before compact edit acceptance ([R130](#r130)) and the matched benchmark gate ([R156](#r156)). Follow the [separate patch and minor development rule](#post-190-roadmap).
+
+<a id="r124"></a>
+
+#### R124 — Make terrain inspection a real read and filter terrain bodies
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Terrain and inspection. **Scope:** A10. **UX:** —.
+
+**Requires:** [R120](#r120), [R095](#r095).
+
+**Build:** Add a bounded read-only route for `terrain.inspect_source` through sessions and MCP. Share the script parser and report. Never inject edit history for a read. Add `terrain` to the external entity-kind filter through a separate transport projection so the embedded assistant's tool schemas stay byte-pinned before [R135](#r135). Keep the existing import command and transport limits.
+
+**Verify:** Four XYZ points give the same extents and proposed origin as a script. Test malformed and oversized sources, no revision or history change, and exactly the terrain from [the DEM fixture](../tests/fixtures/terrain-dem-v34.sketchyup). Confirm `assistant_tool_surface` hashes match the [R120](#r120) baseline byte for byte.
+
+<a id="r125"></a>
+
+#### R125 — Separate the cleanup report from the purge edit
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Document and automation. **Scope:** A10. **UX:** —.
+
+**Requires:** [R120](#r120), [R111](#r111).
+
+**Build:** Expose a bounded unused-records query shared with `document.purge_unused`. Report names, IDs and counts even when empty. Keep actual removal an explicit revision-checked edit; direct no-op callers to the read path rather than manufacturing undo entries. Keep embedded assistant schemas unchanged via separate transport projection.
+
+**Verify:** Match script dry-run results for an empty model and an unused swatch. Check dependencies, stale reads, an intervening new use, the removal receipt and one undo. A read alone never calls `prepareEdit`, and `assistant_tool_surface` hashes remain unchanged.
+
+<a id="r126"></a>
+
+#### R126 — Return resolvable document inventory and typed references
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Inspection. **Scope:** A11. **UX:** —.
+
+**Requires:** [R120](#r120), [R040](#r040), [R099](#r099).
+
+**Build:** Add paged document inventories for tags, materials, definitions, camera paths and render presets, including unused records. Resolve body IDs under the expected revision to complete typed references. Preserve canonical decimal IDs and distinguish document records from topology IDs.
+
+**Verify:** Find an unused swatch and an existing preset without guessing IDs. Resolve a nested window including its ancestors; reject stale, foreign and deleted references. Test page boundaries and record sizes on a large fixture.
+
+<a id="r127"></a>
+
+#### R127 — Generate useful tool contracts, error output schemas and bounded full catalog
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Registry and CI. **Scope:** A10. **UX:** —.
+
+**Requires:** [R124](#r124), [R125](#r125), [R126](#r126).
+
+**Build:** Give each registry entry a purpose, units, defaults, effects, scope, result shape, error shape, example and supported bindings. Emit full MCP descriptions, success output schemas, structured error output schemas (`isError`) and reference tables through **separate transport projections** so embedded assistant schemas remain byte-pinned until [R135](#r135). Set and enforce an explicit byte/entry ceiling on the full MCP `tools/list` catalog well inside [ADR 0028](decisions/0028-local-mcp.md)'s 1 MiB response bound. Classify script-only and non-stageable forms explicitly; keep legacy inputs compatible and point invalid routes to their replacement.
+
+**Verify:** Fail drift checks on a generic description, invalid example, unclassified binding or full-catalog ceiling breach. Give every advertised operation a positive process fixture or an explicit unmet precondition. Validate success outputs and `isError` error output schemas independently; test nested requests, installed artifacts and unchanged [R120](#r120) `assistant_tool_surface` hashes.
+
+<a id="r152"></a>
+
+#### R152 — Decide MCP client handshake compatibility and adapter boundary
+
+**Status:** [Decision drafted](decisions/0184-mcp-handshake-compatibility.md). **Track:** MCP and Architecture. **Scope:** A11. **UX:** —.
+
+**Requires:** [R120](#r120), [R123](#r123).
+
+**Build:** Review the real client/version handshake matrix (Claude Code, Codex, Cursor) recorded in [R120](#r120) and [R123](#r123) against [ADR 0028](decisions/0028-local-mcp.md) (`server/discover` vs legacy `initialize`). Commit an ADR deciding whether a versioned compatibility adapter is required, its exact protocol versions, negotiation boundaries, security/scope invariants and parity test requirements. Make no support promises for untested or incompatible clients.
+
+**Verify:** Committed ADR cites concrete observed client versions and failure modes from [R123](#r123) and yields an unambiguous go/no-go decision for [R153](#r153). No runtime protocol claim is added before parity tests pass.
+
+<a id="r154"></a>
+
+#### R154 — Record authorization, catalog pagination and socket boundary ADR
+
+**Status:** [Decision drafted](decisions/0185-mcp-authorization.md). **Track:** Architecture and Security. **Scope:** A10, A11. **UX:** —.
+
+**Requires:** [R120](#r120).
+
+**Build:** Commit an ADR before [R128](#r128) specifying: (a) grants set solely at launch flags (file sessions) or explicit native consent (desktop sessions), never escalated by tool discovery or client capabilities; (b) explicit bindings for `Inspect`, `Propose`, `Automate`, and separate image/save/export grants; (c) mandatory backend permission enforcement at dispatch including nested calls (`transaction.apply`, `transaction.inspect`, compound calls); (d) full vs compact catalog coexistence and surface separation; (e) exact pagination rules reconciled with [ADR 0028](decisions/0028-local-mcp.md)'s single-page catalog rule (specifying `tools/list` vs `tools.search`/`model.find` cursor behavior); and (f) the local socket threat boundary (user-private permissions, peer ownership, untrusted model/image data, no arbitrary paths/shell/credentials/network).
+
+**Verify:** Committed ADR includes a permission matrix covering every operation class and nested call path, an explicit reconciliation or amendment to ADR 0028 pagination, and negative test cases to enforce in [R128](#r128), [R135](#r135), [R138](#r138) and [R140](#r140).
+
+<a id="r155"></a>
+
+#### R155 — Specify the compact modeling and draft publication contract
+
+**Status:** [Decision drafted](decisions/0186-compact-modeling.md). **Track:** Transactions and MCP. **Scope:** A11. **UX:** —.
+
+**Requires:** [R120](#r120), [R041](#r041), [R154](#r154).
+
+**Build:** Commit a contract ADR before [R128](#r128) defining the compact modeling wire protocol over [ADR 0025](decisions/0025-transaction-dispatch.md): explicit draft start (`model.draft_begin`, never implicit on read); typed lazy validation plus edit/assert batches; intra-draft step references; monotonic `stageVersion` checks and `operationId` idempotent replay (`REQUEST_CONFLICT` on payload mismatch); strict separation between ephemeral target/draft handles (bound to session, document, revision and hierarchy, invalidated on disconnect/change/expiry) and durable publication `requestId` plus immutable `payloadHash` returned at seal (`model.preview`) before `model.commit`; and post-restart `model.status` and `model.reconcile` using explicit document scope and the durable outcome store ([ADR 0023](decisions/0023-durable-outcomes.md), [ADR 0024](decisions/0024-transaction-coordinator.md)).
+
+**Verify:** Committed contract includes worked wire examples and state transitions for draft creation, batched edit+assert failure, step references, replay, seal, lost commit reply and post-restart reconciliation; confirms no silent rebase or post-restart recreation from raw commands.
+
+<a id="r128"></a>
+
+#### R128 — Offer a compact, permission-filtered MCP profile
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** MCP. **Scope:** A11. **UX:** —.
+
+**Requires:** [R127](#r127), [R152](#r152), [R154](#r154), [R155](#r155).
+
+**Build:** Implement the opt-in [compact profile](BUILD_PLAN.md#proposed-compact-interface) over the shared dispatcher per [R154](#r154) and [R155](#r155). Start with `model.summary`, `tools.search`, `tools.describe`, bounded inspection and structured machine-readable error paths with tested error output schemas. Load command schemas on demand. Enforce profile grants in the backend at dispatch including nested requests, not just in catalog filtering. Preserve the existing full server and ADR 0028 single-page/pagination contract as amended by [R154](#r154).
+
+**Verify:** Measure all startup calls against the [≥80% discovery byte budget](BUILD_PLAN.md#how-to-measure-improvement) (≤48,408 B vs the R120 242,040 B baseline). Check pagination, unknown names, `isError` output schema validation and negative tests proving an `Inspect` client cannot mutate, write schedules, capture images, save or export—even through nested calls. Confirm `assistant_tool_surface` stays byte-pinned.
+
+<a id="r153"></a>
+
+#### R153 — Implement conditional versioned MCP handshake adapter
+
+**Status:** [Deferred for the measured clients](decisions/0184-mcp-handshake-compatibility.md). **Track:** MCP. **Scope:** A11. **UX:** —.
+
+**Requires:** [R152](#r152), [R128](#r128).
+
+**Build:** Implemented **only if [R152](#r152) determines** that target clients (Claude Code, Codex, Cursor) require a versioned handshake compatibility adapter (such as legacy `initialize` negotiation) beyond [ADR 0028](decisions/0028-local-mcp.md). Isolate version negotiation in an explicit versioned adapter wrapping both full and compact profiles without weakening grants, bounds, document scope or error semantics. Make no promises for unverified protocol versions or clients. If [R152](#r152) finds no adapter is required, close this entry as Not required with a pointer to the ADR.
+
+**Verify:** Full parity test suite demonstrating identical authorization, nested call enforcement, rate/size bounds, structured errors and discovery byte budgets across native and adapted handshakes, plus real installed-client replay for every claimed client/version. Unsupported versions still fail cleanly with actionable errors.
+
+<a id="r129"></a>
+
+#### R129 — Find targets by meaning and location
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Inspection and Outliner. **Scope:** A11. **UX:** §§4–5.
+
+**Requires:** [R126](#r126), [R128](#r128).
+
+**Build:** Support subtree, metadata role, kind, tag, material, definition, visibility and spatial bounds with an explicit coordinate frame. Return ranked candidates with reasons and ephemeral opaque handles bound to session, document, revision and hierarchy per [R155](#r155). Share the filters with Outliner search. Never infer a host from proximity alone.
+
+**Verify:** Find the requested nested window after rotation and ID changes. Duplicate rooms return candidates; an ambiguous frame requires clarification. A stale handle after reparenting, edit or session close fails. Bound and measure traversal on a large hierarchy.
+
+<a id="r130"></a>
+
+#### R130 — Stage a measured edit through the compact profile
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Transactions. **Scope:** A11. **UX:** —.
+
+**Requires:** [R128](#r128), [R129](#r129), [R134](#r134).
+
+**Build:** Implement the full [R155](#r155) compact draft/seal/publish loop over existing transactions: explicit `model.draft_begin`, typed lazy validation + edit/assert batches (`model.create`, `model.modify`, `model.check`), intra-draft step references, `stageVersion` and `operationId` replay, sealing (`model.preview`) returning durable `requestId` + immutable `payloadHash` before `model.commit`, and post-restart `model.status` + `model.reconcile` using document scope and durable storage. Expose commit, status, reconcile and separately authorized save only to file automation (`Automate`).
+
+**Verify:** Run the [window workflow](BUILD_PLAN.md#reference-workflow-and-authority) and [R134](#r134)'s deterministic ID-free harness via both compact and full profiles before acceptance. Compare geometry, undo and saved state, not allocated IDs. Reconcile a lost commit reply after process restart exactly once using `requestId` and `payloadHash`. Reject stale/cross-session ephemeral handles, invalid assertions, mismatched `operationId` retries and unauthorized nested edits.
+
+<a id="r156"></a>
+
+#### R156 — Run matched end-to-end compact vs full benchmark gate
+
+**Status:** [Matched offline checks passed](verification/R156-file-agent.md). Live measurements remain open. **Track:** Evaluation and QA. **Scope:** A11. **UX:** —.
+
+**Requires:** [R130](#r130), [R134](#r134).
+
+**Build:** Build and run an early matched end-to-end benchmark comparing compact vs full profiles on like-for-like fixtures, prompts, clients, models and permissions using [R134](#r134)'s frozen ID-free tasks. Evaluate the four proposed reduction targets — **≥80% discovery wire bytes**, **≥50% reported tokens**, **≥30% tool calls** and **≥30% latency** — with a realistic gate methodology: hard deterministic gates on discovery bytes, local dispatch latency and scripted correctness; statistical multi-repetition reporting (median and spread across three repetitions per task) for owner-approved live runs. Keep external MCP results strictly distinct from embedded assistant results and deterministic offline runs strictly distinct from live provider runs.
+
+**Verify:** Deterministic matched suite passes with ≥80% discovery reduction, zero correctness regressions and zero wrong-target writes, false completions, unreported partial outcomes or undo/recovery failures. Publish the benchmark report under `docs/verification/` showing bytes, calls, latency and (when owner-approved live runs are executed) reported tokens separately; record unrun live evidence as unmeasured rather than substituting scripted passes or blocking unrelated tracks.
+
+<a id="r131"></a>
+
+#### R131 — Package a CLI-only preset and connection diagnostics
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Build and integration. **Scope:** A11. **UX:** —.
+
+**Requires:** [R123](#r123), [R128](#r128), [R153](#r153).
+
+**Build:** Add a distinct CLI-without-desktop preset and document its exact Qt dependencies (`QCoreApplication` baseline, informing [R158](#r158)). Provide offline diagnostics and a config generator for explicit paths and profiles without editing client settings or probing credentials. Integrate [R153](#r153) negotiation checks if implemented.
+
+**Verify:** From a clean build and installed package, start a temporary session, discover and inspect a model without a display. Check bad paths, unsupported handshakes, optional helpers and actionable exit codes. Publish the updated tested client/version matrix (Claude Code, Codex, Cursor — recording untested/unsupported clients honestly).
+
+<a id="r157"></a>
+
+#### R157 — Define Python client versioning, compatibility and distribution policy
+
+**Status:** Client compatibility policy recorded in ADR 0189 in the 1.10 checkout. **Track:** Developer tools and Release. **Scope:** A11. **UX:** —.
+
+**Requires:** [R128](#r128), [R155](#r155).
+
+**Build:** Commit a policy ADR before [R132](#r132) specifying the Python client's package name, SemVer vs SketchyUp CLI/schema compatibility and handshake negotiation rules, minimum supported Python version, dependency policy (preferring stdlib-only runtime), distribution channel (source archive / Arch packaging vs optional PyPI publication rules, with no unapproved publication claim), deprecation policy and CI test matrix.
+
+**Verify:** Committed policy unambiguously resolves how a client detects incompatible CLI/schema versions, how breaking vs additive compact-profile changes map to client versions, and how installed-package tests run offline in CI.
+
+<a id="r132"></a>
+
+#### R132 — Ship a small Python client for file automation
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Developer tools. **Scope:** A11. **UX:** —.
+
+**Requires:** [R130](#r130), [R131](#r131), [R157](#r157).
+
+**Build:** Wrap discovery, paging, ephemeral handles, explicit draft start, step references, `stageVersion`/`operationId` retries, sealing (`requestId`/`payloadHash`) and post-restart outcome reconciliation per [R155](#r155) and [R157](#r157). Keep the executable authoritative for validation. Expose explicit commit, save and abort; never auto-commit when leaving a context.
+
+**Verify:** A standalone example completes the room workflow without reading the source tree. Test version/capability mismatch handling, cancellation, TTL expiry, subprocess loss after commit, post-restart reconciliation, stale revision and save failure. Distinguish an unknown outcome from an aborted transaction.
+
+<a id="r133"></a>
+
+#### R133 — Distribute a modeling skill and runnable quickstart
+
+**Status:** Implemented in the isolated 1.10 checkout. See [local verification](verification/R156-file-agent.md). **Track:** Documentation and packaging. **Scope:** A11. **UX:** —.
+
+**Requires:** [R132](#r132), [R156](#r156).
+
+**Build:** Package provider-neutral instructions, minimal client configurations and executable examples for inspection, editing an existing file, checking measurements and recovering a commit. Include a units and coordinate cheat sheet, the published client/version matrix and a fallback when a binding is absent.
+
+**Verify:** From installed files alone, follow the skill against synthetic models with no provider or Blender. Verify the examples in CI, including paths with spaces, a missing helper and a second launch that preserves the original.
+
+### Proposed 1.11 · Human layout and clearances (F08, independently shippable)
+
+This group requires only delivered 1.0 capabilities and can be developed, verified and shipped in parallel with or independently of agent, assistant or wall-graph releases.
+
+<a id="r144"></a>
+
+#### R144 — Align and distribute existing objects in a chosen frame
+
+**Status:** [Tested in the separate layout checkout](verification/F08-layout-clearance.md). **Track:** Modeling. **Scope:** F08. **UX:** §4.
+
+**Requires:** [R030](#r030), [R031](#r031), [R035](#r035).
+
+**Build:** Add shared commands and native controls for edge or center alignment and equal gaps between existing placements. Define anchor, fixed ends, axis, frame and treatment of locked or hosted objects. Do not duplicate geometry.
+
+**Verify:** Space three unequal cabinets in a rotated group. Compare manual and scripted extents and gaps; preserve definitions, anchors and fixed ends. Refuse an impossible span or locked target atomically; undo and redo.
+
+<a id="r145"></a>
+
+#### R145 — Measure clearances and classify interference
+
+**Status:** [Tested in the separate layout checkout](verification/F08-layout-clearance.md). **Track:** Geometry. **Scope:** F08. **UX:** §§4–5.
+
+**Requires:** [R054](#r054), [R055](#r055), [R058](#r058), [R144](#r144).
+
+**Build:** Use bounding boxes for candidate selection only. Define supported solid-pair distance, contact tolerance and an explicit indeterminate result for unsupported or over-budget geometry. Expose paged findings through the shared query/CLI layer and native selection highlighting so proposed 1.11 ships independently of agent drafts; provide a shared validation predicate reusable as a draft assertion when the compact profile is present.
+
+**Verify:** Verify known gaps, contact, overlap, containment and separated solids with overlapping bounds. Include open shells, mirrored instances and an exhausted pair budget. A failed clearance check rolls back an asserting transaction atomically.
+
+Implementation split:
+- **R145.a — Solid-pair clearance kernel and shared query:** Bounding-box broad phase, exact supported solid-pair distance/contact/overlap/containment classification, explicit indeterminate status, pair budget and deterministic CLI/query fixtures. Requires [R054](#r054), [R055](#r055), [R058](#r058), [R144](#r144).
+- **R145.b — Native clearance feedback and assertion hook:** Paged findings UI, viewport highlighting, non-color indicators and shared transactional validation hook. Requires `R145.a`; completes the R145 gate.
+
+### Proposed 1.12 · Embedded assistant (A12)
+
+Start [R134](#r134) immediately after [R120](#r120), independently of this release, so its deterministic harness gates compact edit acceptance ([R130](#r130)) and the matched benchmark ([R156](#r156)). [R135](#r135) and [R136](#r136) are decoupled from external skill packaging ([R133](#r133)) and do not block proposed 1.13 ([R143](#r143)).
+
+<a id="r134"></a>
+
+#### R134 — Freeze an ID-free agent evaluation and deterministic harness alongside the release corpus
+
+**Status:** [Offline suite implemented locally](../tests/agent_evaluation_v1/README.md). **Track:** Evaluation. **Scope:** A12. **UX:** —.
+
+**Requires:** [R120](#r120), [R086](#r086).
+
+**Build:** Add an independent deterministic harness and frozen ID-free task suite with randomized allocation order, nested instances, duplicate names, clarification answers, hostile metadata, cancellation and interrupted commits. Score with engine measurements and state comparisons. Strictly separate deterministic offline checks (used immediately to gate [R130](#r130) and [R156](#r156)) from owner-approved live provider runs.
+
+**Verify:** The scorer rejects a correct-looking wrong target, a partial save reported as complete and a retry that edits twice. Pin control prompts, fixture seeds, permissions and scoring before evaluating candidates. Keep historical `corpus v6` evidence intact and make zero live network calls.
+
+<a id="r135"></a>
+
+#### R135 — Load assistant tool groups without expanding authority
+
+**Status:** Implemented in the isolated 1.12 checkout with offline tests. Live evaluation remains open. **Track:** Assistant. **Scope:** A12. **UX:** §8.
+
+**Requires:** [R127](#r127), [R134](#r134), [R154](#r154).
+
+**Build:** Deliberately unpin and version the embedded assistant tool surface and corpus for the first time since 1.9.0. Share registry descriptions and search with the embedded assistant while intersecting relevant groups with the user's grant on every request per [R154](#r154). Keep deletion, shared edits and publication under existing host controls.
+
+**Verify:** Test group changes, nested component edits, untrusted names and denied tools. Measure serialized tools per turn and cumulative usage; run the existing offline provider, score and re-pinned `assistant_tool_surface` checks. Confirm no model-visible commit or save.
+
+<a id="r136"></a>
+
+#### R136 — Enable quantities and placement parameters in the assistant
+
+**Status:** Implemented in the isolated 1.12 checkout with offline tests. Live evaluation remains open. **Track:** Assistant and QA. **Scope:** A12. **UX:** §§8, 14, 19.
+
+**Requires:** [R135](#r135), [R094](#r094), [R101](#r101).
+
+**Build:** First allow read-only quantities, then preview one placement override without promoting definition defaults. Add the cabinet and nested-room tasks to the embedded-assistant candidate suite. Keep schedule writes, arbitrary catalogs and other groups off.
+
+**Verify:** Compare totals with the report engine. Measure both cabinet placements before and after, reject a locked instance, undo and reload. Run offline deterministic checks first; obtain fresh owner approval before any live provider evaluation and record live results separately from offline checks and external MCP metrics.
+
+### Proposed 1.13 · Visual feedback and desktop collaboration (A13–A14)
+
+Decoupled from proposed 1.12's live provider integration ([R136](#r136)). Decide headless rendering ([R158](#r158)) before preview/PDF work and desktop proposal lifecycle ([R159](#r159)) before native session binding.
+
+<a id="r158"></a>
+
+#### R158 — Decide headless rendering runtime, font dependencies and fallback limits
+
+**Status:** [Rendering boundary proposed](decisions/0190-headless-rendering.md). **Track:** Presentation and Core. **Scope:** A13. **UX:** —.
+
+**Requires:** [R120](#r120), [R131](#r131), [R064](#r064), [R078](#r078).
+
+**Build:** Commit an ADR before [R137](#r137) and [R142](#r142) deciding the process/library boundary between `QCoreApplication` headless JSON/MCP sessions and Qt offscreen `QGuiApplication` (or isolated helper) plus font/fontconfig dependencies required for orthographic preview images and sheet PDF export. Specify maximum image dimensions, encoding overhead and complete MCP response byte ceilings (within [ADR 0028](decisions/0028-local-mcp.md)'s 1 MiB limit), and define the explicit disabled/unavailable fallback when offscreen graphics or fonts are absent.
+
+**Verify:** Committed ADR proves how pure JSON/MCP modeling sessions remain fully operational without a display, offscreen GUI plugin or font stack, and defines deterministic unavailable-image error envelopes that never invent renders or break modeling sessions.
+
+<a id="r137"></a>
+
+#### R137 — Produce bounded previews from immutable file snapshots
+
+**Status:** Implemented and tested in the isolated 1.13 checkout. See `docs/verification/R143-native-workflows.md` there. **Track:** Presentation. **Scope:** A13. **UX:** —.
+
+**Requires:** [R130](#r130), [R158](#r158), [R064](#r064), [R078](#r078).
+
+**Build:** Start with deterministic orthographic plan, front and section previews for live and draft snapshots without Blender or a display, implementing the [R158](#r158) runtime boundary and disabled fallback. Specify supported styles, image and response budgets, camera, clipping, revision and draft version. Label omitted content.
+
+**Verify:** Check projection of known points and section cuts, image bounds, cancellation, an unsupported style and the disabled-rendering fallback while verifying JSON sessions remain operational. Refuse oversized output without changing the document. Compare measurements independently of pixels.
+
+<a id="r138"></a>
+
+#### R138 — Offer consented native viewport thumbnails
+
+**Status:** Implemented and tested in the isolated 1.13 checkout. See `docs/verification/R143-native-workflows.md` there. **Track:** Desktop inspection. **Scope:** A13. **UX:** §§7–8.
+
+**Requires:** [R128](#r128), [R154](#r154), [R158](#r158), [R043](#r043), [R068](#r068).
+
+**Build:** Reuse the desktop capture service behind a separate opt-in image grant ([R154](#r154)). Downsample within the declared pixel and encoded-response limit including transport overhead ([R158](#r158)). Capture only the bound viewport, not surrounding UI. Keep the existing inspection socket unchanged.
+
+**Verify:** Test disabled consent, busy and hidden views, high DPI, stale camera state, replaced windows and slow readers. Validate the complete MCP reply against its byte ceiling; never send an image as automatic remote context.
+
+<a id="r139"></a>
+
+#### R139 — Compare proposed changes using measurements and matched views
+
+**Status:** Implemented and tested in the isolated 1.13 checkout. See `docs/verification/R143-native-workflows.md` there. **Track:** Preview UX. **Scope:** A13. **UX:** §§7–8, 10.
+
+**Requires:** [R137](#r137), [R138](#r138).
+
+**Build:** Extend changed-record pages with optional names, scope, before/after dimensions and warnings. Pair images at the same camera and scale, identify changed objects and keep the numerical diff usable when capture is disabled or unavailable.
+
+**Verify:** On the room edit identify the changed opening, unique definition and unchanged sibling. Reject mismatched revisions or cameras. Test no-image mode, hidden geometry, pagination, keyboard navigation and non-color indicators.
+
+<a id="r159"></a>
+
+#### R159 — Specify desktop proposal lifecycle, nonblocking review and expiry ADR
+
+**Status:** [Decision drafted](decisions/0188-desktop-proposals.md). **Track:** Native automation and UX. **Scope:** A14. **UX:** §§6, 8.
+
+**Requires:** [R154](#r154), [R155](#r155), [R046](#r046).
+
+**Build:** Commit an ADR before [R140](#r140) defining the desktop `Propose` session lifecycle: nonblocking human approval (the user continues inspecting or editing freely; competing human edits invalidate pending proposals cleanly without modal freezes); proposal-only read status and bounded state notifications/subscriptions without privilege escalation; explicit **sealed vs unsealed** disconnect, TTL expiry, window close and document-replacement policies (e.g., unsealed drafts clean up immediately; sealed proposals never auto-apply and never strand review ownership on client disconnect or expiry); and strict dispatch-layer denial of client commit, save, schedule writes and export.
+
+**Verify:** Committed ADR includes state-transition tables for unsealed and sealed proposals across apply, discard, human edit, client disconnect, TTL expiry and document replacement, plus negative authorization invariants enforced in [R140](#r140) and [R141](#r141).
+
+<a id="r140"></a>
+
+#### R140 — Bind an external proposal to one native document session
+
+**Status:** Implemented and tested in the isolated 1.13 checkout. See `docs/verification/R143-native-workflows.md` there. **Track:** Native automation. **Scope:** A14. **UX:** §§6, 8.
+
+**Requires:** [R130](#r130), [R159](#r159), [R046](#r046).
+
+**Build:** Implement the explicitly started proposal service per [R159](#r159) using the existing coordinator and user-private socket boundary ([R154](#r154)). Enforce a single review owner across embedded and external drafts, proposal-only read status/notifications and the explicit sealed vs unsealed disconnect, expiry and cancellation rules. Deny direct commit, save, schedule changes and export at dispatch.
+
+**Verify:** With two clients and an active internal assistant, prove only one proposal owns review. Exercise unsealed vs sealed disconnect, TTL expiry, document replacement with the same file and competing human edits. No client can bypass human approval or discard human edits.
+
+<a id="r141"></a>
+
+#### R141 — Review external edits in the native assistant panel
+
+**Status:** Implemented and tested in the isolated 1.13 checkout. See `docs/verification/R143-native-workflows.md` there. **Track:** Desktop. **Scope:** A14. **UX:** §§3, 8, 10.
+
+**Requires:** [R139](#r139), [R140](#r140).
+
+**Build:** Show origin, target, instance versus definition scope, measured changes and nonblocking Apply/Discard controls in the existing panel per [R159](#r159). Bind review to the sealed `requestId`/`payloadHash` identity; invalidate proposals when the document changes or selection-dependent targeting becomes stale.
+
+**Verify:** Apply once, undo once, discard, edit manually while a proposal is pending, disconnect before approval (both unsealed and sealed) and reconcile a lost reply after approval. Test keyboard-only review, a narrow window, both themes and 1×/2× on X11 and Wayland.
+
+<a id="r142"></a>
+
+#### R142 — Export authorized artifacts from a verified revision
+
+**Status:** Implemented and tested in the isolated 1.13 checkout. See `docs/verification/R143-native-workflows.md` there. **Track:** File automation. **Scope:** A13. **UX:** —.
+
+**Requires:** [R130](#r130), [R137](#r137), [R158](#r158), [R048](#r048), [R092](#r092).
+
+**Build:** Expose GLB and sheet PDF export to launcher-bound destinations in file automation only, honoring [R158](#r158)'s offscreen/font dependency boundary and disabled fallback. Reuse existing preflight and snapshot paths. Return the source revision, artifact identity, checksums and loss notices. Separate export from rendering and document save.
+
+**Verify:** Verify successful output against the selected revision and clean unavailable refusal when PDF offscreen/font dependencies are absent (while GLB and JSON modeling continue working). Refuse stale sources, unauthorized paths, existing outputs and broken sheet views. Cancellation or failure publishes no partial deliverable and does not undo a prior commit.
+
+<a id="r143"></a>
+
+#### R143 — Exercise desktop and file workflows end to end
+
+**Status:** Implemented and tested in the isolated 1.13 checkout. See `docs/verification/R143-native-workflows.md` there. **Track:** Integration and QA. **Scope:** A14. **UX:** §§6, 8.
+
+**Requires:** [R141](#r141), [R142](#r142).
+
+**Build:** Add paired installed-client walkthroughs for a selected native window and a headless file, using the same change request and comparable deterministic evidence. Update the access matrix and recovery guide.
+
+**Verify:** Demonstrate `Inspect`, `Propose` and `Automate` with negative permission tests. Reopen the exported model copy, check the sibling and verify the artifact manifest. Exercise denied capture, unavailable headless rendering, stale selection, nonblocking competing edit, interrupted approval and no Blender—without requiring any live AI provider.
+
+### Proposed 1.14 (conditional on R160 evidence) · Connected walls, openings and rooms (F09)
+
+The [F09 verification record](verification/F09-wall-plan.md) covers the bounded R160 decision and two-room workflow in the isolated build. Release acceptance remains separate.
+
+<a id="r160"></a>
+
+#### R160 — Record wall-graph representation, format migration ADR and join feasibility spike
+
+**Status:** [Geometry and format verified locally](decisions/0187-wall-graph.md) for [R146](#r146)–[R151](#r151). **Track:** Architecture and Geometry. **Scope:** F09. **UX:** —.
+
+**Requires:** [R059](#r059), [R073](#r073), [R093](#r093).
+
+**Build:** Commit an ADR and run an isolated geometry feasibility spike before F09/F10 implementation: specify authoritative wall-graph records (axes, justification/side, thickness, height, ID stability across edits), supported corner/L/T joins and explicit detach semantics, tolerances and self-intersection refusal, and the native format schema / `requiredFeatures` migration policy ([ADR 0108](decisions/0108-public-native-format.md), [ADR 0162](decisions/0162-release-versioning.md)) ensuring unchanged old documents stay in their old format while older readers cleanly refuse new required features.
+
+**Verify:** Reproducible spike fixtures pass L/T join creation, shared-wall move, detach, opening-cut compatibility, undo and invalid-join refusal; ADR records format version impact and explicit non-goals (curved walls, multi-level stacks). If unresolved geometry or format blockers appear, proposed 1.14 and 1.15 remain gated until resolved.
+
+<a id="r146"></a>
+
+#### R146 — Author and persist connected straight walls
+
+**Status:** [Implemented in the isolated F09 build](verification/F09-wall-plan.md). **Track:** Document and modeling. **Scope:** F09. **UX:** §§4, 6.
+
+**Requires:** [R160](#r160), [R059](#r059), [R073](#r073), [R093](#r093).
+
+**Build:** Implement connected straight walls per [R160](#r160), generating editable geometry through core commands in three reviewable child PRs.
+
+**Verify:** Draw and move joined walls, preserving unaffected IDs and materials. Refuse invalid joins and self-intersections. Check undo, recovery, migration and older-reader refusal for new required features; unchanged old content keeps its old format.
+
+Implementation split:
+- **R146.a — Wall-graph records, commands and persistence:** Persistent wall-graph records, core create/move/detach commands, undo, recovery and `requiredFeatures` migration. Requires [R160](#r160).
+- **R146.b — Join geometry regeneration and refusal fixtures:** Corner/L/T miter regeneration, unaffected ID/material preservation and invalid-join / self-intersection refusal suite. Requires `R146.a`.
+- **R146.c — Native wall drawing and editing interaction:** Pointer/numeric wall placement, inference snapping, join preview and native UX fixtures. Requires `R146.b`; completes the R146 gate.
+
+<a id="r147"></a>
+
+#### R147 — Place and move hosted windows and doors
+
+**Status:** [Implemented in the isolated F09 build](verification/F09-wall-plan.md). **Track:** Components. **Scope:** F09. **UX:** §§4, 14.
+
+**Requires:** [R146](#r146), [R094](#r094).
+
+**Build:** Use existing host attachments and configurable assemblies for rectangular openings on supported walls. Define offsets, sill, wall-end clearance, floor-touching door cuts, move, resize, detach and delete. Handle a floor notch explicitly rather than treating it as an interior hole.
+
+**Verify:** Move one window and resize a door; verify frame, opening and remaining wall volume. Reject overlap, unsupported cuts and locked hosts without partial edits. Reopen and remeasure; retain the original authored-room workflow.
+
+Implementation split:
+- **R147.a — Hosted opening records, wall cuts and floor notches:** Core opening placement, wall-cut and floor-notch regeneration, move/resize/detach/delete commands, overlap/clearance refusal and persistence. Requires [R146](#r146).
+- **R147.b — Native opening placement and parameter integration:** Interactive placement, inference along host wall, parameter-override wiring and native UX fixtures. Requires `R147.a`, [R094](#r094); completes the R147 gate.
+
+<a id="r148"></a>
+
+#### R148 — Derive rooms from a connected single-level plan
+
+**Status:** [Implemented in the isolated F09 build](verification/F09-wall-plan.md). **Track:** Architecture. **Scope:** F09. **UX:** §§4–5.
+
+**Requires:** [R147](#r147).
+
+**Build:** Define closed boundaries on interior wall faces, shared-wall ownership, area convention and room identity on boundary edits. Offer names, level and room membership to inspection. Surface open boundaries and ambiguous splits rather than guessing.
+
+**Verify:** Draw two adjacent rooms; move the common wall and verify both net areas, a single shared wall and stable unaffected openings. Test a gap, split, merge, undo, save and reload. Do not classify arbitrary meshes as authored rooms.
+
+Implementation split:
+- **R148.a — Interior boundary derivation and room persistence:** Closed-loop room extraction on interior wall faces, shared-wall ownership, net area calculation, split/merge identity rules and persistence. Requires [R147](#r147).
+- **R148.b — Room inspection, Outliner and open-boundary diagnostics:** Inspection summaries, native Outliner/viewport room labels and open-gap / ambiguous-split diagnostics. Requires `R148.a`; completes the R148 gate.
+
+### 1.15 candidate · Linked constraints and documentation (F10)
+
+The [F09 two-room workflow](verification/F09-wall-plan.md) is available for local F10 development. Release integration still requires M10 acceptance and the dependencies below.
+
+<a id="r149"></a>
+
+#### R149 — Link dimensions with bounded architectural rules
+
+**Status:** [Implemented in the local F10 development build](verification/F10-linked-plan.md). Release qualification pending. **Track:** Parametric editing. **Scope:** F10. **UX:** §§4, 14.
+
+**Requires:** [R148](#r148), [R093](#r093).
+
+**Build:** Start with a fixed offset and equal spacing of openings on one host. Specify a bounded dependency graph with explicit drivers, cycle detection, conflict explanations and a release action. Keep measurements distinct from driving dimensions.
+
+**Verify:** Move the host and verify the linked values, unaffected objects and one history item. Reject cycles, contradictory values and impossible clearances atomically. Check persistence and the manual fallback with no provider.
+
+Implementation split:
+- **R149.a — Bounded rule graph, solver and persistence:** Dependency graph records, fixed-offset and equal-spacing evaluation, cycle/conflict rejection, atomic rollback and persistence. Requires [R148](#r148), [R093](#r093).
+- **R149.b — Native driving-dimension UX and release controls:** Driving-dimension controls distinct from passive measurements, conflict explanations and explicit release action. Requires `R149.a`; completes the R149 gate.
+
+<a id="r150"></a>
+
+#### R150 — Refresh linked plans and quantities after wall edits
+
+**Status:** [Implemented in the local F10 development build](verification/F10-linked-plan.md). Release qualification pending. **Track:** Documentation. **Scope:** F10. **UX:** §§13, 19.
+
+**Requires:** [R149](#r149), [R092](#r092), [R101](#r101).
+
+**Build:** Connect room and opening records to existing linked views, dimensions and schedules. Mark ambiguous references for review, retain sheet acceptance rules and expose room and opening summaries through the shared inspection path.
+
+**Verify:** Check net floor area, wall quantities and opening counts before and after the shared-wall edit. Compare native results, JSON/CSV and sheet preflight. A broken reference must not silently attach to a neighboring wall.
+
+Implementation split:
+- **R150.a — Room and opening quantities and broken-reference checks:** Schedule/quantity bindings for walls, rooms and openings, JSON/CSV parity and broken-reference detection. Requires [R149](#r149), [R101](#r101).
+- **R150.b — Linked sheet view and dimension refresh:** Sheet view/dimension update propagation and preflight checks after wall/room edits. Requires `R150.a`, [R092](#r092); completes the R150 gate.
+
+<a id="r151"></a>
+
+#### R151 — Prove the two-room workflow across manual and agent paths
+
+**Status:** [Implemented in the local F10 development build](verification/F10-linked-plan.md). Release qualification pending. **Track:** Integration and QA. **Scope:** F10. **UX:** §§4, 8, 13, 19.
+
+**Requires:** [R143](#r143), [R145](#r145), [R150](#r150).
+
+**Build:** Ship a synthetic plan, a measured recipe and an ID-free deterministic agent task (via [R134](#r134)'s harness). Add authorized architecture operations to external discovery with examples and deterministic evaluation coverage (never requiring a live AI provider to gate F10). Publish the supported geometry subset and unsupported cases.
+
+**Verify:** Create the plan, space furniture, move the common wall, inspect clearance, refresh quantities and export a sheet. Compare normalized manual, file and approved desktop results after undo/redo and reload. Reject a blocked opening and preserve the prior state.
+
 ## Scope-to-PR coverage
 
 Every scope ID appears below. A row with several PRs closes only when its complete
@@ -1763,6 +2380,15 @@ Class and gate remain governed by SCOPE.md. Investigate rows remain conditional.
 | C05 | [R005](#r005), [R106](#r106) |
 | C06 | [R107](#r107) |
 | C07 | [R108](#r108) |
+| A09 | [R120](#r120), [R121](#r121), [R122](#r122), [R123](#r123) |
+| A10 | [R124](#r124), [R125](#r125), [R127](#r127), [R154](#r154) |
+| A11 | [R126](#r126), [R128](#r128), [R129](#r129), [R130](#r130), [R131](#r131), [R132](#r132), [R133](#r133), [R152](#r152), [R153](#r153), [R154](#r154), [R155](#r155), [R156](#r156), [R157](#r157) |
+| A12 | [R134](#r134), [R135](#r135), [R136](#r136) |
+| A13 | [R137](#r137), [R138](#r138), [R139](#r139), [R142](#r142), [R158](#r158) |
+| A14 | [R140](#r140), [R141](#r141), [R143](#r143), [R159](#r159) |
+| F08 | [R144](#r144), [R145](#r145) (`R145.a`–`R145.b`) |
+| F09 | [R160](#r160), [R146](#r146) (`R146.a`–`R146.c`), [R147](#r147) (`R147.a`–`R147.b`), [R148](#r148) (`R148.a`–`R148.b`) |
+| F10 | [R149](#r149) (`R149.a`–`R149.b`), [R150](#r150) (`R150.a`–`R150.b`), [R151](#r151) |
 
 ## UX coverage and review fixtures
 
@@ -1778,6 +2404,8 @@ Class and gate remain governed by SCOPE.md. Investigate rows remain conditional.
 | §9 rendering | [R049](#r049), [R050](#r050), [R069](#r069), [R070](#r070), [R071](#r071) |
 | §10 accessibility/preferences | [R013](#r013), [R022](#r022), [R034](#r034), [R084](#r084), [R085](#r085) |
 | §11–§12 milestone rollout/decisions | [R001](#r001), [R006](#r006), [R088](#r088) |
+| Post-1.9.0 · §§3–8, 10, 14, 19 targeting and proposal review | [R129](#r129), [R135](#r135), [R136](#r136), [R138](#r138)–[R141](#r141), [R143](#r143), [R159](#r159) |
+| Post-1.9.0 · §§4–6, 8, 13–14, 19 layout, rooms and linked documentation | [R144](#r144)–[R151](#r151) |
 
 Use the supplied draw, context, assistant, render and narrow screens as visual
 references. Add behavior fixtures for light/dark themes, a 640 px tile, a 1600 px
@@ -1808,7 +2436,6 @@ work with the specific missing dependency/decision; do not hide it by deleting t
 row. Use `docs/verification/` for durable evidence summaries, not credentials,
 private models or huge raw recordings. Link larger approved artifacts explicitly.
 
-Prioritize the sequence through M5 before broad feature work: native correctness,
-editable topology, precise interaction, durable components, then a demonstrably
-correct AI edit and render. The first implementation PR is R001; later PR numbers
-are assigned by GitHub as the work is actually opened.
+The original sequence through M5 established the shared edit and render workflow.
+For the next proposed sequence see [the post-1.9.0 plan](#post-190-roadmap).
+GitHub assigns PR numbers as work is opened.

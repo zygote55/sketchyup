@@ -1,6 +1,5 @@
 #include "automation/transaction_coordinator.hpp"
 #include "core/component_records.hpp"
-#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <set>
 #include <type_traits>
@@ -43,6 +42,7 @@ Document recovered(const OutcomeStore &store) {
     edit.metadata = {undo["taskId"].toString().toStdString(),
                      undo["request"].toString().toStdString(), undo["assistant"].toBool()};
     appendSceneMetadataChanges(edit, before, after);
+    // Independently decoded checkpoints do not share pointers for unchanged records.
     auto prune = [](auto &changes) {
         std::erase_if(changes, [](const auto &change) {
             return change.before && change.after && equal(*change.before, *change.after);
@@ -53,6 +53,8 @@ Document recovered(const OutcomeStore &store) {
     prune(edit.tags);
     prune(edit.materials);
     prune(edit.assets);
+    prune(edit.cameraPaths);
+    prune(edit.renderPresets);
     std::set<Id> ids;
     for (const auto &[id, body] : before.bodies())
         ids.insert(id);
@@ -230,25 +232,49 @@ QJsonObject TransactionCoordinator::prepare(const QJsonObject &batch, int ttl) {
         checkedStatus(id, binding.hash);
     abortOrphans();
     auto preview = staging_.prepare(document_, batch, ttl);
+    return begin(std::move(preview), StagingSession::batchHash(batch), ttl);
+}
+QJsonObject TransactionCoordinator::sealCompact(const StagingSession &source,
+                                                const QString &stageId, int ttl) {
+    Operation guard(*this);
+    auto [preview, hash] = staging_.admitPrepared(document_, source, stageId, ttl);
+    return begin(std::move(preview), hash, ttl);
+}
+QJsonObject TransactionCoordinator::sealNative(const StagingSession &source,
+                                               const QString &stageId, int ttl,
+                                               const QString &legacyHash,
+                                               const OutcomeStore::BeforeBeginWrite &beforeWrite) {
+    Operation guard(*this);
+    if (!beforeWrite)
+        fail("INVALID_REQUEST", "Native sealing requires an intent callback");
+    auto [preview, hash] = staging_.admitPrepared(document_, source, stageId, ttl, legacyHash);
+    return begin(std::move(preview), hash, ttl, beforeWrite);
+}
+QJsonObject TransactionCoordinator::begin(QJsonObject preview, const QString &hash, int ttl,
+                                           const OutcomeStore::BeforeBeginWrite &beforeWrite) {
     const auto stageId = preview["stageId"].toString();
-    const auto hash = QString::fromLatin1(
-        QCryptographicHash::hash(QJsonDocument(batch).toJson(QJsonDocument::Compact),
-                                 QCryptographicHash::Sha256)
-            .toHex());
+    QString id;
     try {
-        const auto accepted = store_->begin(document_, hash, ttl);
-        const auto id = accepted["requestId"].toString();
-        bindings_.emplace(id, Binding{stageId, hash});
-        preview["requestId"] = id;
-        preview["payloadHash"] = hash;
-        preview["outcome"] = "pending";
+        store_->begin(document_, hash, ttl, [&](const QString &requestId, const QString &) {
+            id = requestId;
+            preview["requestId"] = id;
+            preview["payloadHash"] = hash;
+            preview["outcome"] = "pending";
+            bindings_.emplace(id, Binding{stageId, hash});
+            if (beforeWrite)
+                beforeWrite(id, hash);
+        });
         return preview;
     } catch (...) {
-        staging_.release(stageId);
+        if (!beforeWrite || !store_->uncertain()) {
+            bindings_.erase(id);
+            staging_.release(stageId);
+        }
         throw;
     }
 }
-QJsonObject TransactionCoordinator::checkedStatus(const QString &id, const QString &hash) {
+QJsonObject TransactionCoordinator::checkedStatus(const QString &id, const QString &hash,
+                                                  bool scoped) {
     auto outcome = store_->lookup(id, hash);
     if (outcome["status"] != "pending") {
         release(id);
@@ -258,7 +284,10 @@ QJsonObject TransactionCoordinator::checkedStatus(const QString &id, const QStri
     if (i == bindings_.end())
         return store_->abort(id, hash, "STAGING_UNAVAILABLE");
     try {
-        staging_.proposal(document_, i->second.stageId);
+        if (scoped)
+            staging_.checkProposal(document_, i->second.stageId);
+        else
+            staging_.proposal(document_, i->second.stageId);
     } catch (const InspectionError &e) {
         if (e.code() != "STALE_PROPOSAL" && e.code() != "STAGE_UNAVAILABLE")
             throw;
@@ -269,8 +298,9 @@ QJsonObject TransactionCoordinator::checkedStatus(const QString &id, const QStri
     return outcome;
 }
 TransactionCoordinator::Binding &TransactionCoordinator::binding(const QString &id,
-                                                                 const QString &hash) {
-    const auto outcome = checkedStatus(id, hash);
+                                                                 const QString &hash,
+                                                                 bool scoped) {
+    const auto outcome = checkedStatus(id, hash, scoped);
     if (outcome["status"] != "pending")
         fail("TRANSACTION_NOT_PENDING", "Inspect the terminal transaction outcome");
     return bindings_.at(id);
@@ -280,6 +310,24 @@ QJsonObject TransactionCoordinator::preview(const QString &id, const QString &ha
     const auto &b = binding(id, hash);
     return staging_.describe(document_, b.stageId);
 }
+QJsonObject TransactionCoordinator::previewCompact(const QString &id, const QString &hash) {
+    Operation guard(*this);
+    const auto &b = binding(id, hash, true);
+    return staging_.describe(document_, b.stageId, false);
+}
+const Document &TransactionCoordinator::compactSnapshot(const QString &id,
+                                                         const QString &hash) const {
+    owner();
+    if (active_)
+        fail("REENTRANT_TRANSACTION", "Document operations cannot reenter the actor");
+    ready();
+    // Use the retained binding only. Status and preview can retire expired
+    // proposals and record durable outcomes as part of their lookup.
+    const auto found = bindings_.find(id);
+    if (found == bindings_.end() || found->second.hash != hash)
+        fail("TRANSACTION_UNAVAILABLE", "Sealed proposal is unavailable");
+    return staging_.snapshot(document_, found->second.stageId);
+}
 std::shared_ptr<const Document::PreparedEdit>
 TransactionCoordinator::previewEdit(const QString &id, const QString &hash) {
     Operation guard(*this);
@@ -287,10 +335,11 @@ TransactionCoordinator::previewEdit(const QString &id, const QString &hash) {
     return staging_.proposal(document_, b.stageId);
 }
 QJsonObject TransactionCoordinator::inspect(const QString &id, const QString &hash,
-                                            const QJsonObject &query) {
+                                            const QJsonObject &query, InspectionSurface surface,
+                                            const QString &cursorScope) {
     Operation guard(*this);
     const auto &b = binding(id, hash);
-    return staging_.inspect(document_, b.stageId, query);
+    return staging_.inspect(document_, b.stageId, query, surface, cursorScope);
 }
 QJsonObject TransactionCoordinator::diff(const QString &id, const QString &hash, size_t offset,
                                          size_t limit) {
@@ -309,14 +358,23 @@ void TransactionCoordinator::publish() {
 }
 QJsonObject TransactionCoordinator::commit(const QString &id, const QString &hash) {
     Operation guard(*this);
-    auto outcome = checkedStatus(id, hash);
+    return commitPending(id, hash, false);
+}
+QJsonObject TransactionCoordinator::commitPending(const QString &id, const QString &hash,
+                                                  bool scoped,
+                                                  const std::function<bool()> &stillEligible,
+                                                  const std::function<void()> &beforeExpiryAbort) {
+    auto outcome = stillEligible ? store_->lookup(id, hash) : checkedStatus(id, hash, scoped);
     if (outcome["status"] != "pending")
         return outcome;
-    const auto stageId = bindings_.at(id).stageId;
-    const auto proposal = staging_.proposal(document_, stageId);
+    const auto binding = bindings_.find(id);
+    if (binding == bindings_.end())
+        fail("TRANSACTION_UNAVAILABLE", "Sealed proposal is unavailable");
+    const auto stageId = binding->second.stageId;
+    const auto proposal = staging_.proposal(document_, stageId, !scoped);
     auto candidate = std::make_unique<Document>(document_);
     const auto report = candidate->applyPrepared(*proposal);
-    auto result = staging_.describe(document_, stageId)["createdIds"].toObject();
+    auto result = staging_.describe(document_, stageId, !scoped)["createdIds"].toObject();
     result["transactionApiVersion"] = 1;
     result["revision"] = QString::number(candidate->revision());
     result["undo"] = undoMetadata(*candidate);
@@ -324,7 +382,7 @@ QJsonObject TransactionCoordinator::commit(const QString &id, const QString &has
     QJsonArray changes;
     size_t offset = 0;
     do {
-        const auto page = staging_.changes(document_, stageId, offset, 100);
+        const auto page = staging_.changes(document_, stageId, offset, 100, !scoped);
         for (const auto &row : page["changes"].toArray())
             changes.append(row);
         if (QJsonDocument(QJsonObject{{"changes", changes}}).toJson(QJsonDocument::Compact).size() >
@@ -338,27 +396,34 @@ QJsonObject TransactionCoordinator::commit(const QString &id, const QString &has
     if (QJsonDocument(result).toJson(QJsonDocument::Compact).size() > 256 * 1024)
         fail("LIMIT_EXCEEDED", "Commit result exceeds 256 KiB; split the task");
     // Final expiry check immediately before accepting durable commit work.
-    staging_.proposal(document_, stageId);
+    staging_.proposal(document_, stageId, !scoped);
+    if (stillEligible && !stillEligible()) {
+        beforeExpiryAbort();
+        return cancelPending(id, hash, QStringLiteral("EXPIRED"));
+    }
     publication_ =
         Publication{id, hash, document_.saveStamp(), document_.revision(), std::move(candidate)};
     try {
-        outcome = store_->commit(id, hash, document_, *publication_->candidate, result);
-        if (outcome["status"] == "committed")
-            publish();
-        else {
-            publication_.reset();
-            release(id);
-        }
-        return outcome;
+        outcome =
+            store_->commit(id, hash, document_, *publication_->candidate, result, beforeExpiryAbort);
     } catch (...) {
         if (!store_->uncertain())
             publication_.reset();
         throw;
     }
+    if (outcome["status"] == "committed")
+        publish();
+    else
+        resolvePublication(outcome);
+    return outcome;
 }
 QJsonObject TransactionCoordinator::cancel(const QString &id, const QString &hash) {
     Operation guard(*this);
-    auto result = store_->abort(id, hash, "CANCELLED");
+    return cancelPending(id, hash);
+}
+QJsonObject TransactionCoordinator::cancelPending(const QString &id, const QString &hash,
+                                                  const QString &reason) {
+    auto result = store_->abort(id, hash, reason);
     if (result["status"] != "pending")
         release(id);
     return result;
@@ -382,20 +447,102 @@ QJsonObject TransactionCoordinator::reconcile() {
     QJsonObject result{{"status", "ready"}};
     if (publication_) {
         result = store_->lookup(publication_->requestId, publication_->hash);
-        if (result["status"] == "committed") {
-            if (store_->latestOutcome()["requestId"] != publication_->requestId ||
-                store_->latestAfter() != encodeContainer(*publication_->candidate))
-                fail("OUTCOME_UNKNOWN", "Durable candidate differs from retained publication");
-            publish();
-        } else if (result["status"] == "pending" || result["status"] == "aborted") {
+        if (result["status"] == "pending")
             result =
                 store_->abort(publication_->requestId, publication_->hash, "VERIFIED_NO_COMMIT");
-            release(publication_->requestId);
-            publication_.reset();
-        } else
-            fail("OUTCOME_UNKNOWN", "Pending publication has no reconcilable durable identity");
+        resolvePublication(result);
     }
     abortOrphans();
+    return result;
+}
+void TransactionCoordinator::resolvePublication(const QJsonObject &result) {
+    if (result["status"] == "committed") {
+        if (store_->latestOutcome()["requestId"] != publication_->requestId ||
+            store_->latestAfter() != encodeContainer(*publication_->candidate))
+            fail("OUTCOME_UNKNOWN", "Durable candidate differs from retained publication");
+        publish();
+    } else if (result["status"] == "aborted") {
+        release(publication_->requestId);
+        publication_.reset();
+    } else
+        fail("OUTCOME_UNKNOWN", "Pending publication has no reconcilable durable identity");
+}
+QJsonObject TransactionCoordinator::observedStatus(const QString &id, const QString &hash) const {
+    auto result = store_->lookupScoped(id, hash);
+    if (publication_ && result["status"] != "unknown")
+        return {{"apiVersion", 1},
+                {"documentId", result["documentId"]},
+                {"epoch", result["epoch"]},
+                {"requestId", id},
+                {"status", "unknown"},
+                {"reconciliationRequired", true}};
+    return result;
+}
+QJsonObject TransactionCoordinator::statusCompact(const QString &id, const QString &hash) {
+    Operation guard(*this, true);
+    return observedStatus(id, hash);
+}
+QJsonObject TransactionCoordinator::commitCompact(const QString &id, const QString &hash) {
+    Operation guard(*this, true);
+    (void)store_->lookupScoped(id, hash);
+    ready();
+    return commitPending(id, hash, true);
+}
+QJsonObject TransactionCoordinator::cancelCompact(const QString &id, const QString &hash) {
+    Operation guard(*this, true);
+    (void)store_->lookupScoped(id, hash);
+    ready();
+    return cancelPending(id, hash);
+}
+QJsonObject TransactionCoordinator::reconcileCompact(const QString &id, const QString &hash) {
+    Operation guard(*this, true);
+    if (publication_ && publication_->requestId != id)
+        return observedStatus(id, hash);
+    if (!publication_ && !store_->uncertain())
+        return checkedStatus(id, hash, true);
+    auto result = store_->reconcileScoped(id, hash);
+    if (publication_) {
+        if (result["status"] == "committed" || result["status"] == "aborted")
+            resolvePublication(result);
+        else if (result["status"] == "pending")
+            return observedStatus(id, hash);
+    } else if (result["status"] == "aborted")
+        release(id);
+    return result;
+}
+QJsonObject TransactionCoordinator::commitNative(const QString &id, const QString &hash,
+                                                  const std::function<bool()> &stillEligible,
+                                                  const std::function<void()> &beforeExpiryAbort) {
+    Operation guard(*this);
+    if (!stillEligible || !beforeExpiryAbort)
+        fail("INVALID_REQUEST", "Native publication requires eligibility and expiry callbacks");
+    try {
+        return commitPending(id, hash, true, stillEligible, beforeExpiryAbort);
+    } catch (const InspectionError &error) {
+        if (error.code() != "STAGE_UNAVAILABLE")
+            throw;
+        beforeExpiryAbort();
+        return cancelPending(id, hash, QStringLiteral("EXPIRED"));
+    }
+}
+QJsonObject TransactionCoordinator::cancelNative(const QString &id, const QString &hash,
+                                                  const QString &reason) {
+    Operation guard(*this);
+    return cancelPending(id, hash, reason);
+}
+QJsonObject TransactionCoordinator::reconcileNative(const QString &id, const QString &hash,
+                                                    const QString &abortReason, bool allowAbsent) {
+    Operation guard(*this, true);
+    if (publication_ && publication_->requestId != id)
+        return observedStatus(id, hash);
+    auto result = store_->reconcileNative(id, hash, abortReason, allowAbsent);
+    if (publication_) {
+        if (result["status"] == "committed" || result["status"] == "aborted")
+            resolvePublication(result);
+        else if (result["status"] != "unknown")
+            fail("OUTCOME_UNKNOWN", "Checkpoint does not verify the retained publication");
+    } else if (result["status"] == "aborted" || result["status"] == "absent")
+        release(id);
     return result;
 }
 } // namespace sketchy

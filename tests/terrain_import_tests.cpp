@@ -467,6 +467,29 @@ void invalidFixture() {
           "terrain.inspect_source reports a refusal without changing anything");
 }
 
+void externalInspectionPreservesHistory() {
+    Document doc;
+    doc.addFace({{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}});
+    const auto before = encodeContainer(doc);
+    const auto history = describeHistory(doc);
+    const QByteArray points("512300 4189200 10\n512310 4189200 11\n"
+                            "512300 4189210 12\n512310 4189210 13\n");
+    const auto result = inspectDocument(doc, {{"apiVersion", 1},
+                                              {"documentId", QString::fromStdString(doc.identity())},
+                                              {"expectedRevision", QString::number(doc.revision())},
+                                              {"query", "terrain.inspect_source"},
+                                              {"format", "points"},
+                                              {"columns", "XYZ"},
+                                              {"units", "m"},
+                                              {"data", QString::fromLatin1(points.toBase64())}},
+                                        nullptr, InspectionSurface::External);
+    check(result["data"].toObject()["sourceExtents"].toObject()["max"].toArray() ==
+              QJsonArray{512310, 4189210, 13},
+          "External inspection reports the source extents");
+    check(encodeContainer(doc) == before && describeHistory(doc) == history,
+          "External inspection preserves the model, revision and existing history");
+}
+
 void inspection() {
     Document doc;
     const auto bytes = fixture::terrainUtm();
@@ -1233,6 +1256,7 @@ int main(int argc, char **argv) {
         overLimitImport();
         progressAndCancel();
         inspection();
+        externalInspectionPreservesHistory();
         cli();
         timings(large);
         std::cout << "terrain import tests passed\n";

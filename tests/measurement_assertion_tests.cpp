@@ -27,6 +27,21 @@ QJsonObject assertion(Id body, QString metric, QJsonValue expected, QString spac
             {"expected", expected},
             {"tolerance", 1e-7}};
 }
+QJsonObject clearance(Id first, Id second, double minimumDistance) {
+    return {{"command", "assert.clearance"},
+            {"bodies", QJsonArray{QString::number(first), QString::number(second)}},
+            {"minimumDistance", minimumDistance}};
+}
+QJsonObject translate(Id body, double x) {
+    return {{"command", "geometry.translate"},
+            {"body", QString::number(body)},
+            {"delta", QJsonArray{x, 0, 0}}};
+}
+Id box(Document &doc, double x) {
+    const auto id = doc.addFace({{{x, 0, 0}, {x + 1, 0, 0}, {x + 1, 1, 0}, {x, 1, 0}}});
+    doc.extrude(id, doc.bodies().at(id)->surface.faces.begin()->first, 1);
+    return id;
+}
 QJsonObject paint(Id body = 1) {
     return {{"command", "material.color"},
             {"body", QString::number(body)},
@@ -226,6 +241,93 @@ void transactionGuards() {
     check(committed["result"].toObject()["assertions"].toArray().size() == 1,
           "Failed append preserves previous valid stage and committed assertion evidence");
 }
+void clearanceGuards() {
+    Document initial;
+    const auto left = box(initial, 0);
+    const auto right = box(initial, 1.5);
+    const auto open = initial.addFace({{{5, 0, 0}, {6, 0, 0}, {6, 1, 0}, {5, 1, 0}}});
+    rejects(initial, "ASSERTION_FAILED", [&] {
+        executeBatch(initial, request(initial, {paint(left), clearance(left, right, .75)}));
+    });
+    for (const auto x : {-.5, -.75, -1.5})
+        rejects(initial, "ASSERTION_FAILED", [&] {
+            executeBatch(initial, request(initial, {translate(right, x), clearance(left, right, 0)}));
+        });
+    auto exhausted = clearance(left, right, 0);
+    exhausted["pairBudget"] = 0;
+    for (const auto &guard : {clearance(left, open, 0), exhausted})
+        rejects(initial, "MEASUREMENT_UNAVAILABLE", [&] {
+            executeBatch(initial, request(initial, {paint(left), guard}));
+        });
+    rejects(initial, "INVALID_REQUEST", [&] {
+        executeBatch(initial, request(initial, {paint(left), clearance(left, left, 0)}));
+    });
+    rejects(initial, "ASSERTION_TARGET", [&] {
+        executeBatch(initial, request(initial, {paint(left), clearance(left, initial.nextId(), 0)}));
+    });
+
+    QTemporaryDir storage;
+    TransactionCoordinator actor(initial, storage.path());
+    TransactionDispatcher api(actor);
+    const auto &doc = actor.document();
+    auto call = [&](QString operation, QJsonObject fields) {
+        fields["apiVersion"] = 1;
+        fields["documentId"] = QString::fromStdString(doc.identity());
+        fields["operation"] = "transaction." + operation;
+        return api.execute(fields);
+    };
+    const auto before = encodeContainer(doc);
+    const auto revision = doc.revision(), next = doc.nextId();
+    const auto depth = doc.history().total;
+    const auto transaction =
+        call("begin", {{"expectedRevision", QString::number(revision)}}).value("transactionId");
+    const auto staged = call(
+        "apply", {{"transactionId", transaction},
+                  {"expectedVersion", 0},
+                  {"operationId", "move-and-check"},
+                  {"commands", QJsonArray{clearance(right, left, .25), translate(right, -.25),
+                                          assertion(right, "volume", 1, "world")}}});
+    const auto receipts = staged["createdIds"].toObject()["assertions"].toArray();
+    const auto receipt = receipts.at(0).toObject();
+    const auto pair = receipt["actual"].toArray().at(0).toObject();
+    check(encodeContainer(doc) == before && receipts.size() == 2 && receipt["passed"] == true &&
+              receipt["space"] == "world" && receipt["unit"] == "m" &&
+              pair["first"] == QString::number(left) && pair["second"] == QString::number(right) &&
+              pair["classification"] == "separated" && pair["distance"] == .25,
+          "Clearance and measurement use final private geometry and preserve receipt order");
+    const auto stageDiff = [&] {
+        auto result = call("diff", {{"transactionId", transaction}});
+        result.remove("expiresInMs");
+        return result;
+    };
+    const auto diff = stageDiff();
+    const QJsonObject face{{"command", "geometry.face"},
+                           {"loops", QJsonArray{QJsonArray{QJsonArray{8, 0, 0}, QJsonArray{9, 0, 0},
+                                                           QJsonArray{9, 1, 0}}}}};
+    bool failed{};
+    try {
+        call("apply", {{"transactionId", transaction},
+                       {"expectedVersion", 1},
+                       {"operationId", "invalidate-clearance"},
+                       {"commands", QJsonArray{face, paint(left), translate(right, -.25)}}});
+    } catch (const InspectionError &error) {
+        check(error.code() == "ASSERTION_FAILED" && error.details()["classification"] == "contact",
+              error.what());
+        failed = true;
+    }
+    check(failed && stageDiff() == diff &&
+              encodeContainer(doc) == before && doc.revision() == revision &&
+              doc.history().total == depth && doc.nextId() == next,
+          "Failed multi-command append preserves the prior private stage and live document");
+    const auto sealed = call("preview", {{"transactionId", transaction}, {"expectedVersion", 1}});
+    const auto committed = call(
+        "commit", {{"requestId", sealed["requestId"]}, {"payloadHash", sealed["payloadHash"]}});
+    check(committed["result"].toObject()["assertions"].toArray() == receipts &&
+              doc.bodies().size() == initial.bodies().size() && doc.nextId() == next &&
+              doc.history().total == depth + 1 &&
+              doc.worldTransform(right).point({1.5, 0, 0}).x == 1.25,
+          "Commit publishes only the previously valid stage and its clearance evidence");
+}
 } // namespace
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -234,6 +336,7 @@ int main(int argc, char **argv) {
         framesAndValidity();
         cavitiesAndBounds();
         transactionGuards();
+        clearanceGuards();
         std::cout << "Final-state measurement assertions, validated volume, affine frames, atomic "
                      "failure and incremental transaction guards passed\n";
     } catch (const std::exception &error) {

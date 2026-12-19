@@ -11,6 +11,7 @@ Document::prepareEdit(const std::function<void(Document &)> &operation) const {
     operation(candidate);
     if (candidate.session_ != session_ || candidate.identity_ != identity_ ||
         candidate.revision_ != revision_ + 1 || candidate.savedState_ != savedState_ ||
+        candidate.savedWallNodeFloor_ != savedWallNodeFloor_ ||
         candidate.undo_.size() != 1 || !candidate.redo_.empty() ||
         candidate.undo_.front().before != state_ ||
         candidate.undo_.front().after != candidate.state_)

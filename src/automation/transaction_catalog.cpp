@@ -19,7 +19,7 @@ QJsonObject object(QJsonObject properties, QJsonArray required = {}) {
             {"additionalProperties", false}};
 }
 } // namespace
-QJsonArray transactionCatalog(int maximumTtlSeconds) {
+QJsonArray transactionCatalog(int maximumTtlSeconds, InspectionSurface surface) {
     const auto revision = text(20, "^(0|[1-9][0-9]*)$");
     const auto draft = text(36, "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
     const auto requestId = text(20, "^[1-9][0-9]*$");
@@ -27,7 +27,7 @@ QJsonArray transactionCatalog(int maximumTtlSeconds) {
     QJsonArray commands, queries;
     for (const auto &entry : commandCatalog())
         commands.append(entry.toObject()["parameters"]);
-    for (const auto &entry : inspectionCatalog())
+    for (const auto &entry : inspectionCatalog(surface))
         queries.append(entry.toObject()["parameters"]);
     QJsonArray result;
     auto add = [&](QString name, QString description, QString effects, QJsonObject properties,
@@ -92,10 +92,10 @@ QJsonArray transactionCatalog(int maximumTtlSeconds) {
         "reconciliation", {}, {});
     return result;
 }
-QJsonObject transactionCapabilities() {
+QJsonObject transactionCapabilities(InspectionSurface surface) {
     return {{"apiVersion", 1},
             {"transport", "In-process serialized document dispatcher"},
-            {"operations", transactionCatalog()},
+            {"operations", transactionCatalog(300, surface)},
             {"limits", QJsonObject{{"requestBytes", transactionRequestBytes},
                                    {"responseBytes", transactionResponseBytes},
                                    {"drafts", 4},

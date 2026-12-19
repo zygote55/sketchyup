@@ -5,7 +5,7 @@
 #include <functional>
 #include <memory>
 namespace sketchy {
-QJsonObject inspectionSessionCapabilities();
+QJsonObject inspectionSessionCapabilities(InspectionSurface surface = InspectionSurface::Shared);
 // Caller serializes access with document/editor operations. No workers, files,
 // sockets or model mutations are created by this session.
 class InspectionSession {
@@ -19,7 +19,8 @@ class InspectionSession {
     InspectionSession();
     explicit InspectionSession(Limits limits, Now now = Clock::now);
     QJsonObject execute(const Document &live, const QJsonObject &request,
-                        const Selection *editor = nullptr);
+                        const Selection *editor = nullptr,
+                        InspectionSurface surface = InspectionSurface::Shared);
     // Charged now, against the live document: each snapshot holds only the records it does not
     // share with it, so a snapshot of a since-edited model stays charged until it is released.
     size_t retainedBytes(const Document &live) const;

@@ -1,7 +1,10 @@
 #include "automation/staging.hpp"
 #include "automation/commands.hpp"
+#include "automation/compact_preparation.hpp"
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QUuid>
+#include <algorithm>
 namespace sketchy {
 namespace {
 constexpr qsizetype requestLimit = 64 * 1024;
@@ -31,21 +34,34 @@ size_t StagingSession::charge(const Stage &stage, const Document &live) const {
 }
 size_t StagingSession::retainedBytes(const Document &live) const {
     size_t total = 0;
-    for (const auto &[id, stage] : stages_)
-        total += charge(stage, live);
+    for (const auto &[id, entry] : stages_)
+        total += charge(*entry.stage, live);
     return total;
 }
-StagingSession::Stage &StagingSession::get(const Document &live, const QString &stageId) {
-    prune();
+void StagingSession::checkProposal(const Document &live, const QString &stageId) const {
+    validateStage(live, stageId, true);
+}
+const Document &StagingSession::snapshot(const Document &live, const QString &stageId) const {
+    checkProposal(live, stageId);
+    return stages_.at(stageId).stage->prepared->snapshot();
+}
+void StagingSession::validateStage(const Document &live, const QString &stageId, bool checkExpiry) const {
     const auto i = stages_.find(stageId);
-    if (i == stages_.end())
+    if (i == stages_.end() || (checkExpiry && now_() >= i->second.expires))
         fail("STAGE_UNAVAILABLE", "Proposal was released, expired or is unknown");
-    if (!live.canApply(*i->second.prepared))
+    if (!live.canApply(*i->second.stage->prepared))
         fail("STALE_PROPOSAL", "Live document changed; prepare a new proposal");
-    return i->second;
+}
+const StagingSession::Entry &StagingSession::get(const Document &live, const QString &stageId,
+                                               bool pruneExpired) {
+    if (pruneExpired)
+        prune();
+    validateStage(live, stageId, !pruneExpired);
+    return stages_.at(stageId);
 }
 QJsonObject StagingSession::envelope(const Document &live, const QString &stageId,
-                                     const Stage &stage) const {
+                                     const Entry &entry) const {
+    const auto &stage = *entry.stage;
     return {{"apiVersion", 1},
             {"documentId", QString::fromStdString(live.identity())},
             {"stageId", stageId},
@@ -56,11 +72,12 @@ QJsonObject StagingSession::envelope(const Document &live, const QString &stageI
             {"changeCount", int(stage.changes.size())},
             {"expiresInMs",
              double(std::max<int64_t>(
-                 0, std::chrono::duration_cast<std::chrono::milliseconds>(stage.expires - now_())
+                 0, std::chrono::duration_cast<std::chrono::milliseconds>(entry.expires - now_())
                         .count()))}};
 }
 QJsonObject StagingSession::prepare(const Document &live, const QJsonObject &batch,
-                                    int ttlSeconds) {
+                                    int ttlSeconds, InspectionSurface surface,
+                                    CompactPreparation *compact) {
     prune();
     if (ttlSeconds < 1 || ttlSeconds > limits_.maximumTtlSeconds)
         fail("INVALID_REQUEST", "Staging TTL exceeds the host's configured lifetime");
@@ -76,11 +93,29 @@ QJsonObject StagingSession::prepare(const Document &live, const QJsonObject &bat
         fail("STAGE_LIMIT", "No capacity to prepare another private proposal");
     const auto expires = now_() + std::chrono::seconds(ttlSeconds);
     Stage stage;
-    stage.expires = expires;
     stage.prepared =
         std::make_shared<const Document::PreparedEdit>(live.prepareEdit([&](Document &draft) {
-            stage.result = executeBatch(draft, batch, BatchResponse::CreatedIds);
+            stage.result = compact ? executeCompactBatch(draft, batch, compact->batch,
+                                                         compact->resolve, compact->resolved,
+                                                         compact->checkScope)
+                                   : executeBatch(draft, batch, BatchResponse::CreatedIds);
+            if (surface == InspectionSurface::External && draft.revision() == live.revision()) {
+                const auto commands = batch["commands"].toArray();
+                if (std::any_of(commands.begin(), commands.end(), [](const auto &value) {
+                        return value.toObject()["command"] == "document.purge_unused";
+                    }))
+                    fail("INVALID_OPERATION", "Purge produced no edit; use document.unused_records "
+                                              "for read-only preflight");
+            }
         }));
+    if (compact) {
+        if (compact->resolved.size() != compact->batch.steps.size())
+            fail("INVALID_OPERATION", "Incomplete compact command resolution");
+        // The executor validated this resolved v1 batch, including its byte limit.
+        auto resolvedBatch = batch;
+        resolvedBatch["commands"] = compact->resolved;
+        stage.compactPayloadHash = batchHash(resolvedBatch);
+    }
     stage.result.remove("status");
     stage.result.remove("revision");
     const auto &snapshot = stage.prepared->snapshot();
@@ -137,32 +172,58 @@ QJsonObject StagingSession::prepare(const Document &live, const QJsonObject &bat
     if (resultBytes > responseLimit - 4096)
         fail("LIMIT_EXCEEDED", "Proposed created-ID result exceeds 256 KiB; split the task");
     stage.fixedBytes = size_t(resultBytes) * 2 + stage.changes.capacity() * 256 + sizeof(Stage) +
-                       1024;
-    if (retainedBytes(live) + charge(stage, live) > limits_.retainedBytes)
+                       sizeof(Entry) + size_t(stage.compactPayloadHash.size()) * sizeof(QChar) + 1024;
+    return retain(live, {std::make_shared<const Stage>(std::move(stage)), expires});
+}
+QString StagingSession::batchHash(const QJsonObject &batch) {
+    return QString::fromLatin1(
+        QCryptographicHash::hash(QJsonDocument(batch).toJson(QJsonDocument::Compact),
+                                 QCryptographicHash::Sha256)
+            .toHex());
+}
+std::pair<QJsonObject, QString>
+StagingSession::admitPrepared(const Document &live, const StagingSession &source, const QString &id,
+                              int ttlSeconds, const QString &legacyHash) {
+    // Other durable bindings retain their slots until their own outcome is resolved.
+    if (ttlSeconds < 1 || ttlSeconds > limits_.maximumTtlSeconds)
+        fail("INVALID_REQUEST", "Staging TTL exceeds the host's configured lifetime");
+    if (stages_.size() >= limits_.proposals)
+        fail("STAGE_LIMIT", "No capacity to prepare another private proposal");
+    source.checkProposal(live, id);
+    const auto &stage = source.stages_.at(id).stage;
+    const auto &hash = legacyHash.isEmpty() ? stage->compactPayloadHash : legacyHash;
+    if (hash.isEmpty())
+        fail("INVALID_OPERATION", "Proposal was not prepared by the compact executor");
+    // Keep the source entry valid until durable begin and dispatcher admission succeed.
+    return {retain(live, {stage, now_() + std::chrono::seconds(ttlSeconds)}), hash};
+}
+QJsonObject StagingSession::retain(const Document &live, Entry entry) {
+    if (retainedBytes(live) + charge(*entry.stage, live) > limits_.retainedBytes)
         fail("STAGE_LIMIT", "Proposal exceeds the retained staging budget");
-    if (now_() >= expires)
+    if (now_() >= entry.expires)
         fail("STAGE_UNAVAILABLE", "Proposal expired during preparation");
     QString id;
     do {
         id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     } while (stages_.contains(id));
-    auto result = envelope(live, id, stage);
-    result["createdIds"] = stage.result;
-    stages_.emplace(id, std::move(stage));
+    auto result = envelope(live, id, entry);
+    result["createdIds"] = entry.stage->result;
+    stages_.emplace(id, std::move(entry));
     return result;
 }
-QJsonObject StagingSession::describe(const Document &live, const QString &id) {
-    const auto &stage = get(live, id);
-    auto result = envelope(live, id, stage);
-    result["createdIds"] = stage.result;
+QJsonObject StagingSession::describe(const Document &live, const QString &id, bool pruneExpired) {
+    const auto &entry = get(live, id, pruneExpired);
+    auto result = envelope(live, id, entry);
+    result["createdIds"] = entry.stage->result;
     return result;
 }
 QJsonObject StagingSession::changes(const Document &live, const QString &id, size_t offset,
-                                    size_t limit) {
-    const auto &stage = get(live, id);
+                                    size_t limit, bool pruneExpired) {
+    const auto &entry = get(live, id, pruneExpired);
+    const auto &stage = *entry.stage;
     if (!limit || limit > 100 || offset > stage.changes.size())
         fail("INVALID_REQUEST", "Change page is outside supported bounds");
-    auto result = envelope(live, id, stage);
+    auto result = envelope(live, id, entry);
     QJsonArray rows;
     const auto end = offset + std::min(limit, stage.changes.size() - offset);
     for (auto i = offset; i < end; ++i) {
@@ -176,9 +237,11 @@ QJsonObject StagingSession::changes(const Document &live, const QString &id, siz
     return result;
 }
 QJsonObject StagingSession::inspect(const Document &live, const QString &id,
-                                    const QJsonObject &request) {
+                                    const QJsonObject &request, InspectionSurface surface,
+                                    const QString &cursorScope) {
     const auto prepared = proposal(live, id);
-    auto result = inspectDocument(prepared->snapshot(), request);
+    auto result = inspectDocument(prepared->snapshot(), request, nullptr, surface,
+                                  cursorScope.isEmpty() ? id : cursorScope);
     // A query completing after the TTL must not return an apparently current preview.
     get(live, id);
     result["stageId"] = id;
@@ -190,8 +253,9 @@ QJsonObject StagingSession::inspect(const Document &live, const QString &id,
     return result;
 }
 std::shared_ptr<const Document::PreparedEdit> StagingSession::proposal(const Document &live,
-                                                                       const QString &id) {
-    return get(live, id).prepared;
+                                                                       const QString &id,
+                                                                       bool pruneExpired) {
+    return get(live, id, pruneExpired).stage->prepared;
 }
 void StagingSession::release(const QString &id) { stages_.erase(id); }
 void StagingSession::clear() { stages_.clear(); }

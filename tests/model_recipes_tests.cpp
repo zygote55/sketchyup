@@ -1,5 +1,6 @@
 #include "automation/commands.hpp"
 #include "automation/component_scope.hpp"
+#include "automation/inspection.hpp"
 #include "core/entity_measure.hpp"
 #include "core/groups.hpp"
 #include "io/document_io.hpp"
@@ -10,6 +11,7 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <iostream>
+#include <tuple>
 using namespace sketchy;
 void check(bool ok, const char *message) {
     if (!ok)
@@ -91,6 +93,87 @@ struct Room {
         near(r["wallVolume"].toDouble(), 9.888, "Through openings remove actual wall volume");
     }
 };
+void checkWindowLookup(const Document &doc, const Room &fixture, Id definition) {
+    for (const auto &[window, label, slot] :
+         {std::tuple{fixture.first, "Window A", 0}, std::tuple{fixture.second, "Window B", 1}}) {
+        const auto page = inspectDocument(
+                              doc, {{"apiVersion", 1},
+                                    {"documentId", QString::fromStdString(doc.identity())},
+                                    {"expectedRevision", QString::number(doc.revision())},
+                                    {"query", "entities.query"},
+                                    {"recursive", true},
+                                    {"nameContains", label}})["data"]
+                              .toObject();
+        const auto items = page["items"].toArray();
+        check(page["total"] == 1 && items.size() == 1, "Window label has one recursive match");
+        const auto item = items.first().toObject();
+        check(item["ref"] == inspectionReference(doc, window) && item["name"] == label &&
+                  item["definition"] == QString::number(definition),
+              "Recursive lookup identifies the named placement of the shared definition");
+        check(std::get<double>(doc.bodies().at(window)->properties.at("recipe.slot")) == slot &&
+                  std::get<std::string>(doc.bodies().at(fixture.wall)->properties.at(
+                      "recipe.window." + std::to_string(slot))) == std::to_string(window),
+              "Placement keeps its authored slot and wall binding");
+    }
+    check(doc.definitions().at(definition)->name == "Recipe window",
+          "Shared definition keeps its own name");
+}
+void checkSharedEdit(Document doc, const Room &fixture, Id definition) {
+    const auto siblingFrame = doc.instances().at(fixture.second)->members.at(fixture.frame);
+    run(doc, {QJsonObject{{"command", "component.edit"},
+                         {"definition", QString::number(definition)},
+                         {"commands", QJsonArray{QJsonObject{{"command", "scene.rename"},
+                                                            {"body", QString::number(fixture.frame)},
+                                                            {"name", "Shared frame"}}}}}});
+    check(doc.definitions().size() == 1 && doc.bodies().at(fixture.frame)->name == "Shared frame" &&
+              doc.bodies().at(siblingFrame)->name == "Shared frame",
+          "Editing a shared member propagates to both placements");
+    checkWindowLookup(doc, fixture, definition);
+}
+void checkLegacyRoom() {
+    auto doc = loadDocument(QStringLiteral(SOURCE_DIR "/examples/m5-room-before.sketchyup"));
+    Id room{};
+    for (const auto &[id, body] : doc.bodies()) {
+        const auto kind = body->properties.find("recipe.kind");
+        if (kind != body->properties.end())
+            if (const auto *value = std::get_if<std::string>(&kind->second); value && *value == "room")
+                room = id;
+    }
+    check(room != 0, "Historical fixture has an authored room");
+    const auto boundBody = [&](Id owner, const char *key) {
+        return std::stoull(std::get<std::string>(doc.bodies().at(owner)->properties.at(key)));
+    };
+    const auto wall = boundBody(room, "recipe.wall");
+    const auto first = boundBody(wall, "recipe.window.0");
+    const auto second = boundBody(wall, "recipe.window.1");
+    const auto definition = doc.instances().at(first)->definition;
+    for (const bool hosted : {false, true}) {
+        auto edited = doc;
+        const auto checkNames = [&] {
+            check(edited.bodies().at(first)->name == "Recipe window" &&
+                      edited.bodies().at(second)->name == "Window B" &&
+                      edited.definitions().at(definition)->name == "Recipe window",
+                  "Historical placements and definition retain their saved names");
+        };
+        checkNames();
+        if (hosted) {
+            run(edited, {QJsonObject{{"command", "assembly.room.adopt_hosted"},
+                                     {"body", QString::number(room)}}});
+            check(edited.hostedComponents().attachments.size() == 2,
+                  "Historical room adopts both placements");
+            checkNames();
+        }
+        run(edited, {resize(first)});
+        checkNames();
+        near(measureEntity(edited, {first, SelectionKind::Body, 0}).local.bounds->dimensions().x,
+             1.4, "Historical placement resizes by its body ID");
+        near(measureEntity(edited, {second, SelectionKind::Body, 0}).local.bounds->dimensions().x,
+             1.2, "Historical sibling keeps its original width");
+        check(edited.instances().at(first)->definition != definition &&
+                  edited.instances().at(second)->definition == definition,
+              "Only the resized historical placement gets a new definition");
+    }
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
@@ -101,6 +184,16 @@ int main(int argc, char **argv) {
         check(doc.bodies().size() == 9 && doc.definitions().size() == 1 &&
                   doc.instances().size() == 2,
               "Room has shared reusable windows");
+        const auto definition = doc.instances().at(fixture.first)->definition;
+        checkWindowLookup(doc, fixture, definition);
+        QTemporaryDir files;
+        check(files.isValid(), "Temporary persistence fixture");
+        const auto sharedRoomFile = files.filePath("shared-room.sketchyup");
+        auto sharedRoom = doc;
+        saveDocument(sharedRoom, sharedRoomFile);
+        checkWindowLookup(loadDocument(sharedRoomFile), fixture, definition);
+        checkSharedEdit(doc, fixture, definition);
+        checkLegacyRoom();
         const auto roomBounds =
             measureEntity(doc, {fixture.room, SelectionKind::Body, 0}).local.bounds;
         check(roomBounds && length(roomBounds->dimensions() - Vec3{6, 4, 2.7}) < tolerance,
@@ -110,6 +203,12 @@ int main(int argc, char **argv) {
         const auto r = report(run(doc, {resize(fixture.first)}));
         check(r["madeUnique"] == true && doc.definitions().size() == 2,
               "Explicit instance scope makes only selected window unique");
+        check(doc.instances().at(fixture.first)->definition != definition &&
+                  doc.instances().at(fixture.second)->definition == definition &&
+                  doc.bodies().at(fixture.first)->name == "Window A" &&
+                  doc.bodies().at(fixture.second)->name == "Window B" &&
+                  doc.definitions().at(definition)->name == "Recipe window",
+              "Instance resize keeps both placement names and the original shared definition");
         check(doc.revision() == 2 && doc.history().total == 2, "Resize is one additional edit");
         near(r["outerWidth"].toDouble(), 1.4, "Exact widened frame width");
         near(r["clearWidth"].toDouble(), 1.24, "Clear opening accounts for unchanged members");
@@ -206,8 +305,6 @@ int main(int argc, char **argv) {
         for (const auto &[vertex, p] : original.bodies().at(fixture.frame)->surface.vertices)
             near(length(doc.bodies().at(fixture.frame)->surface.vertices.at(vertex) - p), 0,
                  "Shrink restores original geometry");
-        QTemporaryDir files;
-        check(files.isValid(), "Temporary persistence fixture");
         saveDocument(doc, files.path() + "/room.sketchyup");
         auto reopened = loadDocument(files.path() + "/room.sketchyup");
         run(reopened, {resize(fixture.first)});

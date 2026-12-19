@@ -11,8 +11,9 @@ struct Edit;
 // make component. Only the anchors change; lastMm and every other field are kept.
 
 // The successor of one paper anchor, or nothing when the anchor is kept as it is:
-// it still resolves by ID, it was already broken, or the lineage is missing or
-// ambiguous (the item then breaks, as before, and Reattach repairs it).
+// it still resolves by ID, it was already broken, or ordinary geometry has no
+// unique successor. Wall projection anchors preserve their native ID and record
+// a broken state when a role retires or becomes ambiguous.
 //  - Same context: the edit's topology lineage (remapAnnotationAnchor). An edge
 //    anchor that lands on an endpoint of its successor pieces, such as the new
 //    vertex of a split at the anchor, becomes a vertex anchor there.
@@ -26,6 +27,13 @@ std::optional<AnnotationAnchor> remapDrawingAnchor(const Document &before, const
 bool drawingAnchorsTouched(const DrawingItemRecords &items,
                            const std::map<Id, TopologyChanges> &changes,
                            const std::map<Id, std::set<Id>> &transfers);
+struct WallGraph;
+// Only projected walls persist a broken paper reference. Ordinary geometry
+// keeps a resolved record and detects missing targets during evaluation.
+void validateStoredDrawingAnchors(const DrawingItemRecords &items, const WallGraph *graph);
+// An authored edit may keep broken anchors, but cannot introduce one.
+void validateAuthoredDrawingAnchors(const DrawingItemRecord &item,
+                                    const DrawingItemRecord *previous = nullptr);
 // Whether `after` differs from `before` only in the anchors of a bound item.
 bool drawingItemAnchorsOnly(const DrawingItemRecord &before, const DrawingItemRecord &after);
 // Rewrites the anchors of every bound item the edit did not author, appending one

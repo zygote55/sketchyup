@@ -25,8 +25,6 @@
 #include <set>
 namespace sketchy {
 namespace {
-// A whole drawing set with raster views stays far below this; it bounds memory.
-constexpr qsizetype pdfByteLimit = 512 * 1024 * 1024;
 constexpr int rasterSideLimit = 8192;
 constexpr qint64 rasterPixelLimit = 16000000;
 
@@ -451,7 +449,7 @@ std::vector<SheetExportFinding> findings(const Preparation &prepared,
         finding.detail = {{"count", double(missingGlyphs)}};
         out.push_back(std::move(finding));
     }
-    // Page items whose model reference is missing print in red as "[Missing reference]".
+    // Page items with broken references print with red review marks.
     {
         SheetExportFinding finding;
         finding.severity = SheetExportSeverity::Warning;
@@ -475,14 +473,41 @@ std::vector<SheetExportFinding> findings(const Preparation &prepared,
                                          {"reasons", reasons}});
             }
         if (!finding.items.empty()) {
-            finding.message = plural(finding.items.size(), "page item has", "page items have") +
-                              " lost a model reference and print" +
-                              (finding.items.size() == 1 ? "s" : "") +
-                              " in red as “[Missing reference]”: " + joined(names) + ". Reattach " +
-                              (finding.items.size() == 1 ? "it" : "them") + " to fix this.";
+            finding.message =
+                plural(finding.items.size(), "page item needs", "page items need") +
+                " reference review: " + joined(names) +
+                ". Red marks identify the references to reattach.";
             finding.detail = {{"items", items}};
             out.push_back(std::move(finding));
         }
+    }
+    for (const auto &plan : prepared.views) {
+        const auto &view = *plan.view;
+        const auto &drawing = view.evaluation.drawing;
+        if (plan.broken || plan.rasterUnavailable || !drawing)
+            continue;
+        QJsonArray annotations;
+        for (const auto &annotation : drawing->annotations) {
+            const auto state = annotation.measurement.state;
+            if (state == AnchorState::Resolved ||
+                !drawingAnnotationReachesFrame(annotation, drawing->page))
+                continue;
+            annotations.append(QJsonObject{
+                {"annotation", id(annotation.record.id)},
+                {"state", state == AnchorState::Missing ? "missing" : "ambiguous"}});
+        }
+        if (annotations.isEmpty())
+            continue;
+        SheetExportFinding finding;
+        finding.severity = SheetExportSeverity::Warning;
+        finding.code = "annotationBroken";
+        finding.sheets = {plan.page->page.sheet};
+        finding.views = {view.record.id};
+        finding.message = viewLabel(plan) + ": " +
+                          plural(size_t(annotations.size()), "annotation needs", "annotations need") +
+                          " reference review.";
+        finding.detail = {{"annotations", annotations}};
+        out.push_back(std::move(finding));
     }
     // Scenes that name deleted model entities: those entities are simply not drawn.
     for (const auto &plan : prepared.views) {
@@ -656,19 +681,24 @@ class BoundedOutput final : public QIODevice {
   public:
     QByteArray bytes;
     bool exceeded{};
-    BoundedOutput() { open(QIODevice::WriteOnly); }
+    explicit BoundedOutput(qsizetype byteLimit) : byteLimit_(byteLimit) {
+        open(QIODevice::WriteOnly);
+    }
     bool isSequential() const override { return true; }
 
   protected:
     qint64 readData(char *, qint64) override { return -1; }
     qint64 writeData(const char *data, qint64 size) override {
-        if (size < 0 || size > pdfByteLimit - bytes.size()) {
+        if (exceeded || size < 0 || size > byteLimit_ - bytes.size()) {
             exceeded = true;
             return -1;
         }
         bytes.append(data, size);
         return size;
     }
+
+  private:
+    const qsizetype byteLimit_;
 };
 } // namespace
 
@@ -824,7 +854,10 @@ void paintSources(QPainter &painter, const PreparedPage &page, const SourceCredi
 }
 } // namespace
 
-SheetExport renderSheetsPdf(const Document &doc, const SheetExportOptions &options) {
+SheetExport renderSheetsPdf(const Document &doc, const SheetExportOptions &options,
+                            qsizetype byteLimit) {
+    if (byteLimit <= 0)
+        invalid("Sheet PDF byte limit must be positive");
     auto prepared = prepare(doc, options);
     auto &preflight = prepared.preflight;
     requireUnblocked(preflight);
@@ -923,9 +956,16 @@ SheetExport renderSheetsPdf(const Document &doc, const SheetExportOptions &optio
         findingList.append(sheetExportFindingJson(finding));
     report["findings"] = findingList;
 
-    BoundedOutput output;
+    BoundedOutput output(byteLimit);
     const auto created = QDateTime::currentDateTimeUtc();
-    {
+    const auto requireWithinLimit = [&] {
+        if (!output.exceeded)
+            return;
+        if (byteLimit == defaultSheetPdfByteLimit)
+            throw std::runtime_error("Sheet PDF exceeds 512 MiB or is empty");
+        throw SheetExportError("PDF_BYTES_EXCEEDED", "Sheet PDF exceeds the byte limit");
+    };
+    try {
         QPdfWriter pdf(&output);
         pdf.setResolution(2540); // 100 device units per paper millimetre.
         pdf.setCreator("SketchyUp");
@@ -953,8 +993,12 @@ SheetExport renderSheetsPdf(const Document &doc, const SheetExportOptions &optio
             paintSources(painter, page, sourcesOf(prepared, page, rendered));
         }
         require(painter.end(), "PDF painter could not finish");
+    } catch (...) {
+        requireWithinLimit();
+        throw;
     }
-    require(!output.exceeded && !output.bytes.isEmpty(), "Sheet PDF exceeds 512 MiB or is empty");
+    requireWithinLimit();
+    require(!output.bytes.isEmpty(), "Sheet PDF exceeds 512 MiB or is empty");
     repairQtPdfInfo(output.bytes, created); // D-036: Qt 6.8.0/6.8.1 document information.
     SheetExport result;
     result.bytes = std::move(output.bytes);

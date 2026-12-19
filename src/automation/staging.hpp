@@ -3,7 +3,9 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <utility>
 namespace sketchy {
+struct CompactPreparation;
 // Trusted in-process hosts may allow longer tasks; public staging defaults stay five minutes.
 inline constexpr int maximumTrustedStagingTtlSeconds = 900;
 // In-process preparation only. Durable commit/outcome dispatch owns publication.
@@ -19,15 +21,21 @@ class StagingSession {
     };
     StagingSession();
     explicit StagingSession(Limits limits, Now now = Clock::now);
-    QJsonObject prepare(const Document &live, const QJsonObject &batch, int ttlSeconds = 60);
-    QJsonObject describe(const Document &live, const QString &stageId);
+    QJsonObject prepare(const Document &live, const QJsonObject &batch, int ttlSeconds = 60,
+                        InspectionSurface surface = InspectionSurface::Shared,
+                        CompactPreparation *compact = nullptr);
+    void checkProposal(const Document &live, const QString &stageId) const;
+    QJsonObject describe(const Document &live, const QString &stageId, bool pruneExpired = true);
     QJsonObject changes(const Document &live, const QString &stageId, size_t offset = 0,
-                        size_t limit = 50);
-    QJsonObject inspect(const Document &live, const QString &stageId, const QJsonObject &request);
+                        size_t limit = 50, bool pruneExpired = true);
+    QJsonObject inspect(const Document &live, const QString &stageId, const QJsonObject &request,
+                        InspectionSurface surface = InspectionSurface::Shared,
+                        const QString &cursorScope = {});
     // Pin the immutable proposal for the trusted durable coordinator. This is not
     // a commit, authorization decision, idempotency record or terminal outcome.
     std::shared_ptr<const Document::PreparedEdit> proposal(const Document &live,
-                                                           const QString &stageId);
+                                                           const QString &stageId,
+                                                           bool pruneExpired = true);
     void release(const QString &stageId);
     void clear();
     size_t retainedCount() const { return stages_.size(); }
@@ -36,6 +44,9 @@ class StagingSession {
     size_t retainedBytes(const Document &live) const;
 
   private:
+    friend class TransactionCoordinator;
+    friend class TransactionDispatcher;
+    const Document &snapshot(const Document &live, const QString &stageId) const;
     struct ChangeRow {
         QString kind, action;
         Id id{};
@@ -44,16 +55,27 @@ class StagingSession {
         std::shared_ptr<const Document::PreparedEdit> prepared;
         QJsonObject result;
         std::vector<ChangeRow> changes;
-        Clock::time_point expires;
+        QString compactPayloadHash;
         // The result envelope, change rows and stage record: charged whatever the live document is.
         size_t fixedBytes{};
     };
+    struct Entry {
+        std::shared_ptr<const Stage> stage;
+        Clock::time_point expires;
+    };
     Limits limits_;
     Now now_;
-    std::map<QString, Stage> stages_;
+    std::map<QString, Entry> stages_;
     void prune();
     size_t charge(const Stage &stage, const Document &live) const;
-    Stage &get(const Document &live, const QString &stageId);
-    QJsonObject envelope(const Document &live, const QString &stageId, const Stage &stage) const;
+    void validateStage(const Document &live, const QString &stageId, bool checkExpiry) const;
+    const Entry &get(const Document &live, const QString &stageId, bool pruneExpired = true);
+    QJsonObject envelope(const Document &live, const QString &stageId, const Entry &entry) const;
+    QJsonObject retain(const Document &live, Entry entry);
+    static QString batchHash(const QJsonObject &batch);
+    std::pair<QJsonObject, QString> admitPrepared(const Document &live,
+                                                  const StagingSession &source,
+                                                  const QString &stageId, int ttlSeconds,
+                                                  const QString &legacyHash = {});
 };
 } // namespace sketchy

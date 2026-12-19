@@ -38,6 +38,58 @@ std::set<Id> idsFrom(const QJsonArray &values, const char *what) {
     return ids;
 }
 
+QJsonArray bindingList(const QJsonValue &value, std::size_t maximum) {
+    if (!value.isArray())
+        fail("INVALID_REQUEST", "Architecture bindings must be arrays");
+    auto list = value.toArray();
+    if (std::size_t(list.size()) > maximum)
+        fail("LIMIT_EXCEEDED", "Too many architecture bindings");
+    return list;
+}
+
+std::set<std::string> roomBindings(const QJsonArray &values) {
+    std::set<std::string> ids;
+    constexpr auto message = "Architecture room IDs must be canonical";
+    for (const auto &value : values) {
+        const auto text = value.toString();
+        if (!text.startsWith("room/") || text.size() > 24576)
+            fail("INVALID_REQUEST", message);
+        const auto spans = text.split('/');
+        for (qsizetype index = 1; index < spans.size(); ++index) {
+            const auto parts = spans[index].split(':');
+            if (parts.size() != 3 || parts[0].size() < 2 ||
+                !(parts[0].endsWith('L') || parts[0].endsWith('R')))
+                fail("INVALID_REQUEST", message);
+            idFrom(parts[0].chopped(1), message);
+            idFrom(parts[1], message);
+            idFrom(parts[2], message);
+        }
+        if (!ids.insert(text.toStdString()).second)
+            fail("INVALID_REQUEST", "Architecture room IDs must be distinct");
+    }
+    return ids;
+}
+
+ReportArchitectureRequest architectureRequestFrom(const QJsonValue &value) {
+    if (!value.isObject())
+        fail("INVALID_REQUEST", "The architecture bindings must be an object");
+    ReportArchitectureRequest result;
+    const auto object = value.toObject();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        if (it.key() == "rooms")
+            result.rooms = roomBindings(bindingList(it.value(), maxWallGraphNodes));
+        else if (it.key() == "walls")
+            result.walls = idsFrom(bindingList(it.value(), maxWallGraphWalls),
+                                   "Architecture wall IDs must be canonical");
+        else if (it.key() == "openings")
+            result.openings = idsFrom(bindingList(it.value(), maxWallGraphOpenings),
+                                      "Architecture opening IDs must be canonical");
+        else
+            fail("INVALID_REQUEST", "Unknown architecture binding kind");
+    }
+    return result;
+}
+
 // The measure in the display unit (ADR 0175 §3). The factors are those of displayMeasure
 // (presentation/unit_display.hpp); the text is built here so it never depends on the locale, and
 // the full form is at most eight decimals (displayDecimal's rule) instead of eight significant
@@ -92,11 +144,67 @@ QJsonArray idArray(const std::set<Id> &ids) {
     return result;
 }
 
+QJsonObject architectureDescription(const ReportArchitecture &architecture, DisplayUnit unit,
+                                    int precision) {
+    const auto measure = [&](double value, int power = 1) {
+        return measureText(value, power, unit, precision);
+    };
+    QJsonArray rooms, walls, openings, warnings;
+    for (const auto &row : architecture.rooms)
+        rooms.append(QJsonObject{{"id", QString::fromStdString(row.id)},
+                                 {"name", QString::fromStdString(row.name)},
+                                 {"level", measure(row.level)},
+                                 {"netArea", measure(row.netArea, 2)},
+                                 {"wallIds", idArray(row.wallIds)},
+                                 {"openingIds", idArray(row.openingIds)}});
+    for (const auto &row : architecture.walls)
+        walls.append(QJsonObject{{"id", QString::number(row.id)},
+                                 {"name", QString::fromStdString(row.name)},
+                                 {"axisLength", measure(row.axisLength)},
+                                 {"netVolume", measure(row.netVolume, 3)},
+                                 {"openingCount", int(row.openingCount)}});
+    for (const auto &row : architecture.openings) {
+        QJsonArray roomIds;
+        for (const auto &id : row.roomIds)
+            roomIds.append(QString::fromStdString(id));
+        openings.append(QJsonObject{{"id", QString::number(row.id)},
+                                    {"wall", QString::number(row.wall)},
+                                    {"kind", row.kind == WallOpeningKind::Door ? "door" : "window"},
+                                    {"side", row.side == WallSide::Left ? "left" : "right"},
+                                    {"width", measure(row.width)},
+                                    {"height", measure(row.height)},
+                                    {"sill", measure(row.sill)},
+                                    {"station", measure(row.station)},
+                                    {"roomIds", roomIds}});
+    }
+    for (const auto &warning : architecture.warnings) {
+        const auto kind = warning.kind == ReportBindingKind::Room ? "room"
+                          : warning.kind == ReportBindingKind::Wall ? "wall"
+                                                                   : "opening";
+        warnings.append(QJsonObject{{"kind", kind},
+                                    {"id", QString::fromStdString(warning.id)},
+                                    {"code", "broken_reference"}});
+    }
+    for (const auto &diagnostic : architecture.roomDiagnostics) {
+        const auto code = diagnostic.kind == WallRoomDiagnosticKind::UnsupportedHole
+                              ? "unsupported_hole"
+                          : diagnostic.kind == WallRoomDiagnosticKind::AmbiguousBoundary
+                              ? "ambiguous_boundary"
+                              : "invalid_graph";
+        QJsonArray wallIds;
+        for (Id wall : diagnostic.walls)
+            wallIds.append(QString::number(wall));
+        warnings.append(QJsonObject{{"kind", "plan"}, {"code", code}, {"wallIds", wallIds}});
+    }
+    return {{"rooms", rooms}, {"walls", walls}, {"openings", openings}, {"warnings", warnings}};
+}
+
 } // namespace
 
 ReportRequest reportRequestFrom(const Document &doc, const QJsonObject &request,
                                 bool editorAvailable) {
-    static const std::set<QString> fields{"metrics", "groupBy", "filters", "precision"};
+    static const std::set<QString> fields{"metrics", "groupBy", "filters", "precision",
+                                          "architecture"};
     for (const auto &field : request.keys())
         if (!fields.contains(field))
             fail("INVALID_REQUEST", "Unknown report request field");
@@ -115,6 +223,8 @@ ReportRequest reportRequestFrom(const Document &doc, const QJsonObject &request,
                 result.areas = true;
             else if (name == "volumes")
                 result.volumes = true;
+            else if (name == "architecture")
+                result.architecture.emplace();
             else
                 fail("INVALID_REQUEST", "Unknown report metric");
         }
@@ -122,6 +232,12 @@ ReportRequest reportRequestFrom(const Document &doc, const QJsonObject &request,
             fail("INVALID_REQUEST", "A report needs at least one metric");
     } else if (request.contains("metrics") && request["metrics"] != "all")
         fail("INVALID_REQUEST", "Report metrics must be all or a list of metrics");
+
+    if (request.contains("architecture")) {
+        if (!result.architecture)
+            fail("INVALID_REQUEST", "Architecture bindings require the architecture metric");
+        result.architecture = architectureRequestFrom(request["architecture"]);
+    }
 
     const auto grouping =
         request.contains("groupBy") ? request["groupBy"].toString("none") : "none";
@@ -214,6 +330,8 @@ QJsonObject reportDescription(const Document &doc, const ReportRequest &request,
         metrics.append("areas");
     if (result.request.volumes)
         metrics.append("volumes");
+    if (result.request.architecture)
+        metrics.append("architecture");
 
     QJsonObject filters{
         {"visibility", result.request.visibility == ReportVisibility::Visible ? "visible" : "all"},
@@ -221,6 +339,21 @@ QJsonObject reportDescription(const Document &doc, const ReportRequest &request,
         {"materials", idArray(result.request.materials)},
         {"definitions", idArray(result.request.definitions)},
         {"selection", result.request.selection}};
+    if (const auto &scope = result.request.architecture) {
+        QJsonObject bindings;
+        if (scope->rooms) {
+            QJsonArray rooms;
+            for (const auto &id : *scope->rooms)
+                rooms.append(QString::fromStdString(id));
+            bindings["rooms"] = rooms;
+        }
+        if (scope->walls)
+            bindings["walls"] = idArray(*scope->walls);
+        if (scope->openings)
+            bindings["openings"] = idArray(*scope->openings);
+        if (!bindings.isEmpty())
+            filters["architecture"] = bindings;
+    }
     QJsonObject metadata{{"documentId", QString::fromStdString(result.documentId)},
                          {"revision", QString::number(result.revision)},
                          {"metrics", metrics},
@@ -283,6 +416,8 @@ QJsonObject reportDescription(const Document &doc, const ReportRequest &request,
         data["volumes"] = volumes;
         data["invalid"] = invalid;
     }
+    if (result.architecture)
+        data["architecture"] = architectureDescription(*result.architecture, unit, precision);
     return data;
 }
 
@@ -411,6 +546,12 @@ QJsonObject writeReportFile(const Document &doc, const ReportFileOptions &option
                           QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())}}}};
     if (scheduled)
         result["schedule"] = options.schedule;
+    if (data.contains("architecture")) {
+        auto exported = result["exportReport"].toObject();
+        exported["metrics"] = data["metadata"].toObject()["metrics"];
+        exported["architectureWarnings"] = data["architecture"].toObject()["warnings"];
+        result["exportReport"] = exported;
+    }
     return result;
 }
 
@@ -419,7 +560,7 @@ QJsonObject reportExportCapabilities() {
             {"formats", QJsonArray{"csv", "json"}},
             {"fileBytes", double(reportFileBytes)},
             {"newFileOnly", true},
-            {"metrics", QJsonArray{"counts", "areas", "volumes", "all"}},
+            {"metrics", QJsonArray{"counts", "areas", "volumes", "architecture", "all"}},
             {"groupBy", QJsonArray{"none", "kind", "tag", "material", "definition"}},
             {"precision", "full, or an integer from 0 to the document's displayed maximum"},
             {"schedules",
@@ -433,7 +574,7 @@ QJsonObject reportExportCapabilities() {
 QJsonObject reportExportDescription() {
     return {{"name", "report"},
             {"usage", "sketchyup-cli --input MODEL --report FILE.csv|FILE.json [--metrics "
-                      "counts,areas,volumes|all] [--group-by none|kind|tag|material|definition] "
+                      "counts,areas,volumes,architecture|all] [--group-by none|kind|tag|material|definition] "
                       "[--visible] [--tag ID]... [--material ID]... [--definition ID]... "
                       "[--precision full|N] [--format csv|json]"},
             {"schedules",

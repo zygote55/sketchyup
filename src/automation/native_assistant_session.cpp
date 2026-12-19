@@ -120,6 +120,10 @@ QJsonObject NativeAssistantSession::execute(const QJsonObject &request) {
     checkAutomationDepth(bytes);
     if (request.contains("query") == request.contains("operation"))
         fail("INVALID_REQUEST", "Use exactly one native request discriminator");
+    if (request["query"] == clearanceInspectionQuery ||
+        (request["operation"] == "transaction.inspect" &&
+         request["request"].toObject()["query"] == clearanceInspectionQuery))
+        fail("UNSUPPORTED_CAPABILITY", "Clearance is outside the assistant inspection surface");
     if (request.contains("query"))
         return inspection_.execute(document_, request, selection_);
     const auto operation = request.value("operation").toString();
@@ -175,6 +179,10 @@ NativeAssistantSession::previewEdit(const QJsonObject &sealed) {
     return edit;
 }
 void NativeAssistantSession::validatePolicy(const Document::PreparedEdit &edit) const {
+    validateNativeAssistantEdit(document_, selection_, edit);
+}
+void validateNativeAssistantEdit(const Document &document_, const Selection *selection_,
+                                 const Document::PreparedEdit &edit) {
     if (!selection_)
         return;
     const auto &after = edit.snapshot();

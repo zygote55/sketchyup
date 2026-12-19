@@ -2,17 +2,23 @@
 #include "automation/session.hpp"
 #include <thread>
 namespace sketchy {
-// The most tools one MCP catalogue may list: a sanity bound, not a client limit (raised from 64
-// to 128 for the R100 style and catalog commands, ADR 0174 §7).
+// The full catalog fits in one LF-framed JSON-RPC response (ADR 0185).
 inline constexpr int mcpToolLimit = 128;
+inline constexpr int mcpToolListBytes = 512 * 1024;
 inline constexpr const char *mcpProtocolVersion = "2026-07-28";
 QJsonArray mcpToolCatalog();
+QJsonObject mcpBaseCapabilities();
 QJsonObject mcpCapabilities();
 struct McpBackend {
     std::function<QJsonObject(const QJsonObject &)> call;
     std::function<QJsonObject()> state;
     std::function<void()> close;
     QJsonArray tools;
+    // Exactly one of call or compactCall is set when the launcher binds a server.
+    std::function<QJsonObject(const QString &, const QJsonObject &)> compactCall{};
+    // The render-enabled binding installs and calls the probe on the owner thread.
+    // An empty probe clears the active request.
+    std::function<void(std::function<bool()>)> setRenderCanceled{};
 };
 class McpServer {
   public:
@@ -38,8 +44,13 @@ class McpServer {
     bool closed_{}, active_{};
     double tokens_{120};
     StagingSession::Clock::time_point refilled_{StagingSession::Clock::now()};
-    QJsonArray dispatch(const QJsonObject &request);
-    QJsonObject call(const QJsonObject &params);
+    friend int runMcpStream(McpServer &server, QIODevice &input, QIODevice &output);
+    QJsonArray handle(const QJsonObject &request, const std::function<bool()> &renderCanceled,
+                      bool renderBusy);
+    QJsonArray dispatch(const QJsonObject &request, const std::function<bool()> &renderCanceled,
+                        bool renderBusy);
+    QJsonObject call(const QJsonObject &params, const std::function<bool()> &renderCanceled,
+                     bool renderBusy);
     void updates(QJsonArray &messages);
     void owner() const;
 };

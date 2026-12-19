@@ -611,8 +611,11 @@ jobs:
         run: |
           cmake -S . -B build/configure-desktop-no-cli -G Ninja -DSKETCHYUP_BUILD_DESKTOP=ON -DSKETCHYUP_BUILD_CLI=OFF -DBUILD_TESTING=ON
       - name: Configure and build
+        # Static desktop fixtures repeat the same DWARF in every executable. Discard it
+        # at link time so the build fits before packing. Keep Debug compilation and
+        # function symbols for the same stack traces as the packed test binaries.
         run: |
-          cmake --preset dev
+          cmake --preset dev -DCMAKE_EXE_LINKER_FLAGS_DEBUG=-Wl,--strip-debug
           cmake --build --preset dev --parallel 4
       - name: Compiler cache statistics
         if: always()
@@ -626,14 +629,9 @@ jobs:
           path: /ccache
           key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
       - name: Pack the development build tree
-        # Executables, CTest files and generated data, with debug sections stripped:
-        # the unstripped tree is about 37 GB (see the script). The objects and the static
-        # archives no test reads go first: they are never packed, no later step of this job
-        # builds, and with them on disk the stripped copy and the archive no longer fit the
-        # runner. An archive a CTest file names (parameter_expression_symbols runs nm on one)
-        # stays. The ELF files then lose their debug sections in place, as the packed copies
-        # do, so the unstripped tree and its stripped copy never share the disk; this job's
-        # later test steps run the same stripped executables the native test jobs unpack.
+        # Free space for the archive and its staging copy. Keep any static archive
+        # CTest names (parameter_expression_symbols runs nm on one). Strip remaining
+        # ELF debug sections in place so local and downstream tests use the same files.
         run: |
           find build/dev -name '*.o' -type f -delete
           find build/dev -name 'CTestTestfile.cmake' -exec cat {} + > /tmp/ctest-files.txt
@@ -790,6 +788,15 @@ jobs:
           xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/assistant_preview_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 SKETCHYUP_BLENDER_TEST=/usr/bin/blender scripts/test-deadline.sh 90 build/dev/render_input_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/native_mcp_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/mcp_consent_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/native_proposal_mcp_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/proposal_input_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/desktop_room_proposal_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/wall_input_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/wall_labels_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/wall_rule_input_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/architecture_desktop_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/architecture_quantities_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 70 build/dev/desktop_inspection_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/m4_workflow_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 60 build/dev/units_input_tests
@@ -954,6 +961,15 @@ jobs:
           xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/assistant_preview_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/render_input_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/native_mcp_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/mcp_consent_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/native_proposal_mcp_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/proposal_input_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/desktop_room_proposal_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/wall_input_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/wall_labels_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/wall_rule_input_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/architecture_desktop_tests
+          xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/architecture_quantities_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 70 build/dev/desktop_inspection_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 90 build/dev/m4_workflow_tests
           xvfb-run -a env QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=2 LIBGL_ALWAYS_SOFTWARE=1 scripts/test-deadline.sh 60 build/dev/units_input_tests
@@ -1118,6 +1134,15 @@ jobs:
           scripts/test-wayland.sh build/dev/assistant_preview_tests
           scripts/test-wayland.sh build/dev/render_input_tests
           scripts/test-wayland.sh build/dev/native_mcp_tests
+          scripts/test-wayland.sh build/dev/mcp_consent_tests
+          scripts/test-wayland.sh build/dev/native_proposal_mcp_tests
+          scripts/test-wayland.sh build/dev/proposal_input_tests
+          scripts/test-wayland.sh build/dev/desktop_room_proposal_tests
+          scripts/test-wayland.sh build/dev/wall_input_tests
+          scripts/test-wayland.sh build/dev/wall_labels_tests
+          scripts/test-wayland.sh build/dev/wall_rule_input_tests
+          scripts/test-wayland.sh build/dev/architecture_desktop_tests
+          scripts/test-wayland.sh build/dev/architecture_quantities_tests
           scripts/test-wayland.sh build/dev/desktop_inspection_tests
           scripts/test-wayland.sh build/dev/m4_workflow_tests
           scripts/test-wayland.sh build/dev/units_input_tests
@@ -1269,6 +1294,15 @@ jobs:
           SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/assistant_preview_tests
           SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/render_input_tests
           SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/native_mcp_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/mcp_consent_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/native_proposal_mcp_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/proposal_input_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/desktop_room_proposal_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/wall_input_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/wall_labels_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/wall_rule_input_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/architecture_desktop_tests
+          SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/architecture_quantities_tests
           SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/desktop_inspection_tests
           SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/m4_workflow_tests
           SKETCHYUP_TEST_SCALE=2 scripts/test-wayland.sh build/dev/units_input_tests
@@ -2135,13 +2169,13 @@ jobs:
         # checks the SHA-256 it pins for this file name.
         run: |
           install -d /work/release
-          curl -fsSL --retry 3 -o /work/release/sketchyup-1.8.0-1-x86_64.pkg.tar.zst \
-            https://github.com/zygote55/sketchyup/releases/download/v1.8.0/sketchyup-1.8.0-1-x86_64.pkg.tar.zst
-          echo 'd44e2f6632712232d889e5deec0e8178cc670df8def1502249a8fb571e21dd34  /work/release/sketchyup-1.8.0-1-x86_64.pkg.tar.zst' | sha256sum -c -
+          curl -fsSL --retry 3 -o /work/release/sketchyup-1.9.0-1-x86_64.pkg.tar.zst \
+            https://github.com/zygote55/sketchyup/releases/download/v1.9.0/sketchyup-1.9.0-1-x86_64.pkg.tar.zst
+          echo '0e1911aa38c1be66d34b5677bf7b8fc007d7713261d8e4e84c693f974f0b0ce2  /work/release/sketchyup-1.9.0-1-x86_64.pkg.tar.zst' | sha256sum -c -
       - name: Disposable Arch package acceptance
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
-          SKETCHYUP_PRIOR_RELEASE_PACKAGE: /work/release/sketchyup-1.8.0-1-x86_64.pkg.tar.zst
+          SKETCHYUP_PRIOR_RELEASE_PACKAGE: /work/release/sketchyup-1.9.0-1-x86_64.pkg.tar.zst
         run: |
           useradd --create-home builder
           scripts/package-source.sh /work/package

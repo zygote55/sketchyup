@@ -2,6 +2,7 @@
 #include "core/components.hpp"
 #include "core/component_regeneration.hpp"
 #include "core/document_limits.hpp"
+#include "core/wall_graph.hpp"
 #include "io/annotations_io.hpp"
 #include "io/assets.hpp"
 #include "io/component_parameters_io.hpp"
@@ -85,6 +86,285 @@ void supportedFields(const QJsonObject &record, const QStringList &allowed) {
     for (auto it = record.begin(); it != record.end(); ++it)
         if (!allowed.contains(it.key()))
             throw std::runtime_error("Unsupported document field: " + it.key().toStdString());
+}
+// Schema 36 stores one bounded graph and the correspondence for its projected topology.
+constexpr qsizetype wallRoleKeyLimit = maxWallGraphRoleKeyBytes;
+
+void checkWallGraphCounts(size_t nodes, size_t walls, size_t openings) {
+    if (walls == 0 || walls > maxWallGraphWalls || nodes > maxWallGraphNodes ||
+        openings > maxWallGraphOpenings)
+        throw std::runtime_error("Invalid wall graph table counts");
+}
+void takeWallRoles(size_t &remaining, size_t count) {
+    if (count > maxWallGraphRolesPerTable || count > remaining)
+        throw std::runtime_error("Wall graph topology role limit exceeded");
+    remaining -= count;
+}
+QJsonObject wallGraphRecord(const QJsonValue &value, const QStringList &fields) {
+    const auto record = object(value);
+    if (record.size() != fields.size())
+        throw std::runtime_error("Invalid wall graph fields");
+    for (const auto &field : fields)
+        if (!record.contains(field))
+            throw std::runtime_error("Invalid wall graph fields");
+    return record;
+}
+Id readWallGraphRowId(const QJsonValue &value, Id &previous) {
+    const Id id = readId(value);
+    if (id <= previous)
+        throw std::runtime_error("Wall graph IDs must be unique and in ascending order");
+    previous = id;
+    return id;
+}
+const char *wallJustificationName(WallJustification justification) {
+    switch (justification) {
+    case WallJustification::Center:
+        return "center";
+    case WallJustification::Left:
+        return "left";
+    case WallJustification::Right:
+        return "right";
+    }
+    throw std::runtime_error("Invalid wall justification");
+}
+const char *wallRuleAnchorName(WallRuleAnchor anchor) {
+    switch (anchor) {
+    case WallRuleAnchor::Start:
+        return "start";
+    case WallRuleAnchor::End:
+        return "end";
+    case WallRuleAnchor::Opening:
+        return "opening";
+    }
+    throw std::runtime_error("Invalid wall rule anchor");
+}
+WallRuleAnchor readWallRuleAnchor(const QJsonValue &value) {
+    if (value == "start")
+        return WallRuleAnchor::Start;
+    if (value == "end")
+        return WallRuleAnchor::End;
+    if (value == "opening")
+        return WallRuleAnchor::Opening;
+    throw std::runtime_error("Invalid wall rule anchor");
+}
+WallJustification readWallJustification(const QJsonValue &value) {
+    if (value == "center")
+        return WallJustification::Center;
+    if (value == "left")
+        return WallJustification::Left;
+    if (value == "right")
+        return WallJustification::Right;
+    throw std::runtime_error("Invalid wall justification");
+}
+WallSide readWallSide(const QJsonValue &value) {
+    if (value == "left")
+        return WallSide::Left;
+    if (value == "right")
+        return WallSide::Right;
+    throw std::runtime_error("Invalid opening side");
+}
+WallOpeningKind readWallOpeningKind(const QJsonValue &value) {
+    if (value == "door")
+        return WallOpeningKind::Door;
+    if (value == "window")
+        return WallOpeningKind::Window;
+    throw std::runtime_error("Invalid opening kind");
+}
+QJsonObject encodeWallRoles(const std::map<std::string, Id> &roles, size_t &remaining) {
+    takeWallRoles(remaining, roles.size());
+    QJsonObject result;
+    for (const auto &[key, id] : roles) {
+        if (key.empty() || key.size() > size_t(wallRoleKeyLimit))
+            throw std::runtime_error("Invalid wall topology role key length");
+        result[QString::fromStdString(key)] = sid(id);
+    }
+    return result;
+}
+std::map<std::string, Id> decodeWallRoles(const QJsonValue &value, size_t &remaining) {
+    const auto roles = object(value);
+    takeWallRoles(remaining, roles.size());
+    std::map<std::string, Id> result;
+    std::set<Id> ids;
+    for (auto it = roles.begin(); it != roles.end(); ++it) {
+        const auto key = it.key();
+        if (key.isEmpty() || key.size() > wallRoleKeyLimit)
+            throw std::runtime_error("Invalid wall topology role key length");
+        const auto encoded = key.toUtf8();
+        if (encoded.size() > wallRoleKeyLimit || QString::fromUtf8(encoded) != key)
+            throw std::runtime_error("Invalid wall topology role key encoding or length");
+        const auto id = readId(it.value());
+        if (!ids.insert(id).second)
+            throw std::runtime_error("Duplicate wall topology role ID");
+        result.emplace(encoded.toStdString(), id);
+    }
+    return result;
+}
+QJsonArray encodeWallRules(const std::map<Id, WallRule> &rules) {
+    if (rules.size() > maxWallGraphRules)
+        throw std::runtime_error("Wall graph rule limit exceeded");
+    QJsonArray rows;
+    for (const auto &[id, rule] : rules) {
+        if (const auto *fixed = std::get_if<WallFixedOffset>(&rule)) {
+            rows.append(QJsonObject{{"id", sid(id)}, {"kind", "fixed-offset"},
+                                    {"wall", sid(fixed->wall)},
+                                    {"anchor", wallRuleAnchorName(fixed->anchor)},
+                                    {"driver", sid(fixed->driver)}, {"offset", fixed->offset}});
+        } else {
+            const auto &spacing = std::get<WallEqualSpacing>(rule);
+            if (spacing.members.size() > maxWallRuleMembers)
+                throw std::runtime_error("Wall rule member limit exceeded");
+            QJsonArray members;
+            for (const auto member : spacing.members)
+                members.append(sid(member));
+            rows.append(QJsonObject{{"id", sid(id)}, {"kind", "equal-spacing"},
+                                    {"wall", sid(spacing.wall)}, {"members", members},
+                                    {"startMargin", spacing.startMargin},
+                                    {"endMargin", spacing.endMargin}});
+        }
+    }
+    return rows;
+}
+std::map<Id, WallRule> decodeWallRules(const QJsonValue &value) {
+    const auto rows = array(value);
+    if (rows.empty() || rows.size() > qsizetype(maxWallGraphRules))
+        throw std::runtime_error("Invalid wall graph rule count");
+    std::map<Id, WallRule> rules;
+    Id previous{};
+    for (const auto &value : rows) {
+        const auto record = object(value);
+        const auto kind = record["kind"];
+        if (kind == "fixed-offset") {
+            const auto row =
+                wallGraphRecord(value, {"id", "kind", "wall", "anchor", "driver", "offset"});
+            const auto id = readWallGraphRowId(row["id"], previous);
+            const auto anchor = readWallRuleAnchor(row["anchor"]);
+            const auto driver = readId(row["driver"], anchor != WallRuleAnchor::Opening);
+            if (anchor != WallRuleAnchor::Opening && driver)
+                throw std::runtime_error("Wall endpoint rule requires a zero driver");
+            rules.emplace_hint(rules.end(), id,
+                               WallFixedOffset{readId(row["wall"]), anchor, driver,
+                                               number(row["offset"])});
+        } else if (kind == "equal-spacing") {
+            const auto row = wallGraphRecord(
+                value, {"id", "kind", "wall", "members", "startMargin", "endMargin"});
+            const auto id = readWallGraphRowId(row["id"], previous);
+            const auto members = array(row["members"]);
+            if (members.size() < 2 || members.size() > qsizetype(maxWallRuleMembers))
+                throw std::runtime_error("Invalid wall rule member count");
+            WallEqualSpacing spacing{readId(row["wall"]), {}, number(row["startMargin"]),
+                                     number(row["endMargin"])};
+            spacing.members.reserve(members.size());
+            for (const auto &member : members)
+                spacing.members.push_back(readId(member));
+            rules.emplace_hint(rules.end(), id, std::move(spacing));
+        } else {
+            throw std::runtime_error("Invalid wall graph rule kind");
+        }
+    }
+    return rules;
+}
+QJsonObject encodeWallGraph(const WallGraph &graph, Id nextNodeId) {
+    checkWallGraphCounts(graph.nodes.size(), graph.walls.size(), graph.openings.size());
+    QJsonArray nodes, walls, openings;
+    for (const auto &[id, node] : graph.nodes) {
+        if (const auto *point = std::get_if<WallPointNode>(&node))
+            nodes.append(QJsonObject{{"id", sid(id)}, {"kind", "point"},
+                                     {"x", point->x}, {"y", point->y}});
+        else {
+            const auto &tee = std::get<WallTeeNode>(node);
+            nodes.append(QJsonObject{{"id", sid(id)}, {"kind", "tee"},
+                                     {"carrier", sid(tee.carrier)}, {"station", tee.station}});
+        }
+    }
+    size_t remaining = maxWallGraphRoles;
+    for (const auto &[id, wall] : graph.walls) {
+        QJsonObject roles{{"vertices", encodeWallRoles(wall.roles.vertices, remaining)},
+                          {"edges", encodeWallRoles(wall.roles.edges, remaining)},
+                          {"faces", encodeWallRoles(wall.roles.faces, remaining)}};
+        walls.append(QJsonObject{{"id", sid(id)}, {"start", sid(wall.start)}, {"end", sid(wall.end)},
+                                 {"thickness", wall.thickness},
+                                 {"justification", wallJustificationName(wall.justification)},
+                                 {"roles", roles}});
+    }
+    for (const auto &[id, opening] : graph.openings)
+        openings.append(QJsonObject{
+            {"id", sid(id)}, {"wall", sid(opening.wall)},
+            {"side", opening.side == WallSide::Left ? "left" : "right"},
+            {"kind", opening.kind == WallOpeningKind::Door ? "door" : "window"},
+            {"station", opening.station}, {"sill", opening.sill},
+            {"width", opening.width}, {"height", opening.height}});
+    QJsonObject record{{"elevation", graph.elevation}, {"height", graph.height},
+                       {"nextNodeId", sid(nextNodeId)}, {"nodes", nodes}, {"walls", walls},
+                       {"openings", openings}};
+    if (!graph.rules.empty())
+        record["rules"] = encodeWallRules(graph.rules);
+    return record;
+}
+WallGraph decodeWallGraph(const QJsonValue &value, bool hasRules) {
+    QStringList fields{"elevation", "height", "nextNodeId", "nodes", "walls", "openings"};
+    if (hasRules)
+        fields.append("rules");
+    const auto record = wallGraphRecord(value, fields);
+    const auto nodes = array(record["nodes"]), walls = array(record["walls"]),
+               openings = array(record["openings"]);
+    checkWallGraphCounts(nodes.size(), walls.size(), openings.size());
+    WallGraph graph;
+    graph.elevation = number(record["elevation"]);
+    graph.height = number(record["height"]);
+    graph.nextNodeId = readId(record["nextNodeId"]);
+
+    Id previousNode{};
+    for (const auto &value : nodes) {
+        const auto record = object(value);
+        const auto kind = record["kind"];
+        if (kind == "point") {
+            const auto node = wallGraphRecord(value, {"id", "kind", "x", "y"});
+            const Id id = readWallGraphRowId(node["id"], previousNode);
+            graph.nodes.emplace_hint(graph.nodes.end(), id,
+                                     WallPointNode{number(node["x"]), number(node["y"])});
+        } else if (kind == "tee") {
+            const auto node = wallGraphRecord(value, {"id", "kind", "carrier", "station"});
+            const Id id = readWallGraphRowId(node["id"], previousNode);
+            graph.nodes.emplace_hint(graph.nodes.end(), id,
+                                     WallTeeNode{readId(node["carrier"]), number(node["station"])});
+        } else {
+            throw std::runtime_error("Invalid wall graph node kind");
+        }
+    }
+    if (graph.nextNodeId <= previousNode)
+        throw std::runtime_error("Invalid wall graph node allocator floor");
+
+    size_t remaining = maxWallGraphRoles;
+    Id previousWall{};
+    for (const auto &value : walls) {
+        const auto wall =
+            wallGraphRecord(value, {"id", "start", "end", "thickness", "justification", "roles"});
+        const Id id = readWallGraphRowId(wall["id"], previousWall);
+        const auto roles = wallGraphRecord(wall["roles"], {"vertices", "edges", "faces"});
+        graph.walls.emplace_hint(
+            graph.walls.end(), id,
+            Wall{readId(wall["start"]), readId(wall["end"]), number(wall["thickness"]),
+                 readWallJustification(wall["justification"]),
+                 {decodeWallRoles(roles["vertices"], remaining),
+                  decodeWallRoles(roles["edges"], remaining),
+                  decodeWallRoles(roles["faces"], remaining)}});
+    }
+
+    Id previousOpening{};
+    for (const auto &value : openings) {
+        const auto opening = wallGraphRecord(
+            value, {"id", "wall", "side", "kind", "station", "sill", "width", "height"});
+        const Id id = readWallGraphRowId(opening["id"], previousOpening);
+        graph.openings.emplace_hint(
+            graph.openings.end(), id,
+            WallOpening{readId(opening["wall"]), readWallSide(opening["side"]),
+                        readWallOpeningKind(opening["kind"]), number(opening["station"]),
+                        number(opening["sill"]), number(opening["width"]),
+                        number(opening["height"])});
+    }
+    if (hasRules)
+        graph.rules = decodeWallRules(record["rules"]);
+    return graph;
 }
 QJsonValue encodeTextureMapping(const std::optional<TextureMapping> &mapping) {
     if (!mapping)
@@ -543,6 +823,8 @@ QByteArray encodeDocument(const Document &doc, AssetStorage assetStorage) {
         root["drawingItems"] = encodeDrawingItems(doc.drawingItems());
         root["nextDrawingItemId"] = sid(doc.nextDrawingItemId());
     }
+    if (doc.wallGraph())
+        root["wallGraph"] = encodeWallGraph(*doc.wallGraph(), doc.nextWallNodeId());
     auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
     if (bytes.size() > (assetStorage == AssetStorage::Inline ? fileLimit : modelLimit))
         throw std::runtime_error("Document exceeds its JSON storage limit");
@@ -1025,6 +1307,10 @@ Document document_io_detail::decodeParsedDocument(const QJsonObject &root, qsize
     const bool presentation = root["version"].toInt() >= 30;
     if (presentation)
         rootFields.append("presentation");
+    const bool hasWallGraph = root["version"].toInt() >= nativeWallGraphDocumentVersion;
+    const bool hasWallRules = root["version"].toInt() >= nativeWallRulesDocumentVersion;
+    if (hasWallGraph)
+        rootFields.append("wallGraph");
     supportedFields(root, rootFields);
     // Every schema-28 field is required.
     for (const auto &field : rootFields)
@@ -1036,8 +1322,20 @@ Document document_io_detail::decodeParsedDocument(const QJsonObject &root, qsize
         inputBytes > modelLimit)
         throw std::runtime_error("Packaged model exceeds the " + std::to_string(modelLimit / (1024 * 1024)) +
                                  " MiB JSON limit");
+    std::optional<WallGraph> wallGraph;
+    if (hasWallGraph)
+        wallGraph = decodeWallGraph(root["wallGraph"], hasWallRules);
     std::set<Id> legacyTerrain;
     auto bodies = decodeBodies(root["bodies"], root["version"].toInt(), &legacyTerrain);
+    // A wall projection must be present in the file rather than synthesized by placement expansion.
+    if (wallGraph) {
+        for (const auto &[id, wall] : wallGraph->walls) {
+            const auto body = bodies.find(id);
+            if (body == bodies.end() || body->second->kind != BodyKind::Geometry ||
+                body->second->parent)
+                throw std::runtime_error("Wall requires a stored root geometry body");
+        }
+    }
     ComponentDefinitions definitions;
     ComponentInstances instances;
     std::map<Id, std::map<Id, std::pair<Id, Id>>> floors;
@@ -1329,7 +1627,8 @@ Document document_io_detail::decodeParsedDocument(const QJsonObject &root, qsize
         nextDrawingViewId, std::move(drawingItems), nextDrawingItemId,
         parameters ? readId(root["nextComponentDriverId"]) : 1, std::move(site),
         std::move(presentationTables.cameraPaths), presentationTables.nextCameraPathId,
-        std::move(presentationTables.renderPresets), presentationTables.nextRenderPresetId);
+        std::move(presentationTables.renderPresets), presentationTables.nextRenderPresetId,
+        false, std::move(wallGraph));
     return doc;
 }
 } // namespace sketchy

@@ -3,6 +3,7 @@
 #include <QJsonValue>
 #include <QString>
 #include <QStringList>
+#include <initializer_list>
 
 namespace sketchy {
 namespace {
@@ -90,6 +91,11 @@ QByteArray reportCsv(const QJsonObject &data) {
     }
     if (filters["selection"].toBool())
         line(QStringLiteral("#filters.selection=1"));
+    const auto bindings = filters["architecture"].toObject();
+    for (const auto *kind : {"rooms", "walls", "openings"})
+        if (bindings.contains(kind))
+            line(QStringLiteral("#filters.architecture.") + kind + '=' +
+                 joinedStrings(bindings[kind].toArray(), QLatin1Char(';')));
     line(QStringLiteral("#sheets=") + QString::number(metadata["sheets"].toInt()));
     line(QStringLiteral("#views=") + QString::number(metadata["views"].toInt()));
     line(QStringLiteral("#items=") + QString::number(metadata["items"].toInt()));
@@ -147,6 +153,31 @@ QByteArray reportCsv(const QJsonObject &data) {
         row("terrain", name, {}, {}, {}, "triangles",
             QString::number(terrain["triangles"].toInt()));
         row("terrain", name, {}, {}, {}, "area", terrain["area"].toString());
+    }
+    const auto architecture = data["architecture"].toObject();
+    const auto architectureRows = [&](const char *section, const char *table,
+                                      std::initializer_list<const char *> fields) {
+        for (const auto &value : architecture[table].toArray()) {
+            const auto record = value.toObject();
+            for (const auto field : fields) {
+                const auto entry = record[field];
+                row(section, record["id"].toString(), {}, {}, {}, field,
+                    entry.isArray() ? joinedStrings(entry.toArray(), QLatin1Char(';'))
+                                    : scalar(entry));
+            }
+        }
+    };
+    architectureRows("room", "rooms", {"name", "level", "netArea", "wallIds", "openingIds"});
+    architectureRows("wall", "walls", {"name", "axisLength", "netVolume", "openingCount"});
+    architectureRows("opening", "openings", {"wall", "kind", "side", "width", "height", "sill",
+                                             "station", "roomIds"});
+    for (const auto &value : architecture["warnings"].toArray()) {
+        const auto warning = value.toObject();
+        const auto kind = warning["kind"].toString().toLatin1();
+        const auto ids = kind == "plan" ? joinedStrings(warning["wallIds"].toArray(), QLatin1Char(';'))
+                                        : warning["id"].toString();
+        row("architecture_warning", ids, {}, {}, {}, kind.constData(),
+            warning["code"].toString());
     }
     return text.toUtf8();
 }

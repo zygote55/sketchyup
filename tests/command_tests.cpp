@@ -19,6 +19,7 @@
 #include "core/tags.hpp"
 #include "core/terrain.hpp"
 #include "core/terrain_edit.hpp"
+#include "core/wall_commands.hpp"
 #include "geo/geographic.hpp"
 #include "io/document_io.hpp"
 #include "io/model_style_io.hpp"
@@ -26,6 +27,7 @@
 #include "io/solar_io.hpp"
 #include "io/style_bundle.hpp"
 #include "terrain_edit_test_kinds.hpp"
+#include "wall_opening_fixture.hpp"
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <cmath>
@@ -216,6 +218,17 @@ void missingReferenceCommands() {
     check(refusal(QJsonObject{{"command", "tag.assign"}, {"body", "1"}, {"tag", "9"}}) ==
               "Tag #9 does not exist",
           "tag.assign names the missing tag");
+    const QJsonObject layout{{"command", "layout.align"}, {"placements", QJsonArray{"1"}},
+                             {"frame", "0"}, {"axis", "x"}, {"anchor", "1"},
+                             {"alignment", "minimum"}};
+    for (const auto &patch : {QJsonObject{{"placements", QJsonArray{"1", "9"}}},
+                              QJsonObject{{"frame", "9"}}, QJsonObject{{"anchor", "9"}}}) {
+        auto missingLayout = layout;
+        for (auto it = patch.begin(); it != patch.end(); ++it)
+            missingLayout[it.key()] = it.value();
+        check(refusal(missingLayout) == "Body #9 does not exist",
+              "Layout names a missing placement, frame or anchor");
+    }
     // D-096: a folder is still refused by the assignment check, with the folder message.
     std::string folderMessage;
     try {
@@ -1158,6 +1171,10 @@ int main(int argc, char **argv) {
             QJsonObject{{"command", "scene.reparent"}, {"body", "1"}, {"parent", "0"}},
             QJsonObject{
                 {"command", "scene.state"}, {"body", "1"}, {"locked", true}, {"hidden", true}},
+            QJsonObject{{"command", "layout.align"}, {"placements", QJsonArray{"1", "2"}},
+                        {"frame", "0"}, {"axis", "x"}, {"anchor", "1"}, {"alignment", "minimum"}},
+            QJsonObject{{"command", "layout.distribute"}, {"placements", QJsonArray{"1", "2", "3"}},
+                        {"frame", "0"}, {"axis", "x"}, {"start", "1"}, {"end", "3"}},
             QJsonObject{{"command", "geometry.face"},
                         {"loops", QJsonArray{QJsonArray{QJsonArray{0, 0, 0}, QJsonArray{1, 0, 0},
                                                         QJsonArray{0, 1, 0}}}}},
@@ -1332,6 +1349,8 @@ int main(int argc, char **argv) {
                         {"commands", QJsonArray{QJsonObject{{"command", "geometry.translate"},
                                                             {"body", "2"},
                                                             {"delta", QJsonArray{.1, 0, 0}}}}}});
+        cases.append(QJsonObject{{"command", "assert.clearance"},
+                                 {"bodies", QJsonArray{"1", "2"}}, {"minimumDistance", .5}});
         cases.append(QJsonObject{{"command", "assert.measurement"}, {"body", "1"},
                                  {"space", "local"}, {"metric", "area"}, {"expected", 1},
                                  {"tolerance", 1e-7}});
@@ -1341,6 +1360,26 @@ int main(int argc, char **argv) {
         cases.append(QJsonObject{{"command", "assembly.cabinet"}});
         cases.append(QJsonObject{{"command","assembly.site_place"},{"body","1"},{"position",QJsonArray{10,20,30}},
                                  {"positionUnit","m"},{"frame","world"},{"yawDeltaRadians",.3}});
+        const auto xy = [](double x, double y) { return QJsonObject{{"x", x}, {"y", y}}; };
+        cases.append(QJsonObject{{"command", "wall.create"},
+                                 {"start", xy(0, 0)}, {"end", xy(10, 0)}, {"thickness", .2},
+                                 {"justification", "left"}, {"height", 4}, {"elevation", 1}});
+        cases.append(QJsonObject{{"command", "wall.move_node"}, {"node", "1"},
+                                 {"position", xy(-1, 0)}});
+        cases.append(QJsonObject{{"command", "wall.detach_end"}, {"wall", "1"}, {"end", "start"},
+                                 {"position", xy(4, .5)}});
+        cases.append(QJsonObject{{"command", "wall.slide"}, {"wall", "1"}, {"distance", 1}});
+        cases.append(QJsonObject{{"command", "wall.opening.set"}, {"placement", "1"}, {"wall", "1"},
+                                 {"side", "left"}, {"kind", "window"}, {"station", 3},
+                                 {"sill", .8}, {"width", 1}, {"height", 1.2}});
+        cases.append(QJsonObject{{"command", "wall.opening.detach"}, {"placement", "1"}});
+        cases.append(QJsonObject{{"command", "wall.opening.delete"}, {"placement", "1"}});
+        cases.append(QJsonObject{{"command", "wall.rule.fixed"}, {"wall", "1"}, {"placement", "1"},
+                                 {"anchor", "end"}, {"offset", -6}});
+        cases.append(QJsonObject{{"command", "wall.rule.spacing"}, {"wall", "1"},
+                                 {"members", QJsonArray{"1", "2"}}, {"startMargin", 1},
+                                 {"endMargin", .5}});
+        cases.append(QJsonObject{{"command", "wall.rule.release"}, {"rule", "1"}});
         cases.append(QJsonObject{{"command", "assembly.room"}});
         cases.append(QJsonObject{{"command", "assembly.room.adopt_hosted"}, {"body", "3"}});
         cases.append(QJsonObject{{"command", "assembly.window.resize"},
@@ -1452,14 +1491,20 @@ int main(int argc, char **argv) {
             {"entries", QJsonArray{"Oak"}}});
         check(commandCatalog().size() == cases.size(),
               "All published commands have executable cases");
+        const bool wallsOnly = app.arguments().contains("--walls");
+        int wallCases = 0;
         for (auto value : cases) {
             auto command = value.toObject();
+            if (command["command"].toString().startsWith("wall."))
+                ++wallCases;
+            else if (wallsOnly)
+                continue;
             auto descriptor = commandDescription(command["command"].toString());
             check(!descriptor["label"].toString().isEmpty(), "Human command label exists");
             auto schema = descriptor["parameters"].toObject();
             auto request = [&](const Document &doc, QJsonObject item) {
                 QJsonArray commands{item};
-                if (command["command"] == "assert.measurement")
+                if (command["command"] == "assert.measurement" || command["command"] == "assert.clearance")
                     commands.prepend(QJsonObject{{"command", "document.units"}, {"units", "mm"}});
                 return QJsonObject{{"apiVersion", 1},
                                    {"documentId", QString::fromStdString(doc.identity())},
@@ -1467,6 +1512,59 @@ int main(int argc, char **argv) {
                                    {"commands", commands}};
             };
             Document doc = source;
+            const auto name = command["command"].toString();
+            if (name.startsWith("wall.") && name != "wall.create") {
+                const auto wall = createWall(doc, WallPointNode{0, 0}, WallPointNode{10, 0}, .2);
+                if (name == "wall.slide" || name == "wall.detach_end") {
+                    const auto carrier =
+                        createWall(doc, WallPointNode{0, 6}, WallPointNode{10, 6}, .2);
+                    command["wall"] = QString::number(
+                        createWall(doc, WallTeeNode{wall, 4}, WallTeeNode{carrier, 4}, .2));
+                }
+                if (name.startsWith("wall.opening.")) {
+                    const auto opening = test::createWallOpeningFixture(doc);
+                    command["placement"] = QString::number(opening.window);
+                    if (name == "wall.opening.set")
+                        command["wall"] = QString::number(wall);
+                    else
+                        setWallOpening(doc, opening.window,
+                                       {wall, WallSide::Left, WallOpeningKind::Window, 3, .8, 1, 1.2});
+                }
+                if (name.startsWith("wall.rule.")) {
+                    const auto opening = test::createWallOpeningFixture(doc);
+                    setWallOpening(doc, opening.window,
+                                   {wall, WallSide::Left, WallOpeningKind::Window, 3, .8, 1, 1.2});
+                    if (name == "wall.rule.fixed") {
+                        command["wall"] = QString::number(wall);
+                        command["placement"] = QString::number(opening.window);
+                    } else if (name == "wall.rule.spacing") {
+                        setWallOpening(doc, opening.door,
+                                       {wall, WallSide::Right, WallOpeningKind::Door, 7, 0, .9, 2.1});
+                        command["wall"] = QString::number(wall);
+                        command["members"] =
+                            QJsonArray{QString::number(opening.window), QString::number(opening.door)};
+                    } else {
+                        setWallRule(doc, opening.window, WallFixedOffset{wall, WallRuleAnchor::Start, 0, 3});
+                        command["rule"] = QString::number(opening.window);
+                    }
+                }
+            }
+            if (command["command"] == "assert.clearance") {
+                doc.extrude(1, 5, 1);
+                const auto other = doc.addFace({{{2, 0, 0}, {3, 0, 0}, {3, 1, 0}, {2, 1, 0}}});
+                doc.extrude(other, 5, 1);
+                command["bodies"] = QJsonArray{"1", QString::number(other)};
+            }
+            if (command["command"] == "layout.align" || command["command"] == "layout.distribute") {
+                const auto moving = doc.addFace({{{2, 0, 0}, {3, 0, 0}, {3, 1, 0}, {2, 1, 0}}});
+                if (command["command"] == "layout.align") {
+                    command["placements"] = QJsonArray{"1", QString::number(moving)};
+                } else {
+                    const auto end = doc.addFace({{{8, 0, 0}, {9, 0, 0}, {9, 1, 0}, {8, 1, 0}}});
+                    command["placements"] = QJsonArray{"1", QString::number(moving), QString::number(end)};
+                    command["end"] = QString::number(end);
+                }
+            }
             if (command["command"].toString().startsWith("reference_image.")) {
                 const auto asset = createAsset(doc, "Reference", "image/png");
                 if (command["command"] == "reference_image.create") command["asset"] = QString::number(asset);
@@ -1840,6 +1938,13 @@ int main(int argc, char **argv) {
                           *doc.bodies().at(1) == expectedBody,
                       "Registered command undo restores source geometry and metadata");
             }
+            if (name.startsWith("wall.")) {
+                auto graph = baseline.wallGraph();
+                if (graph)
+                    graph->nextNodeId = doc.nextWallNodeId();
+                check(graph == doc.wallGraph() && doc.nextWallNodeId() >= baseline.nextWallNodeId(),
+                      "Wall command undo restores the graph and retains the node allocator floor");
+            }
             check(doc.hostedComponents() == baseline.hostedComponents(),
                   "Registered command undo restores attachment records");
             check(doc.tags() == baseline.tags(), "Registered command undo restores tag records");
@@ -1847,6 +1952,10 @@ int main(int argc, char **argv) {
                   "Registered command undo restores material records");
             check(doc.assets() == baseline.assets(),
                   "Registered command undo restores asset records");
+        }
+        if (wallsOnly) {
+            check(wallCases == 10, "Exercise all wall commands");
+            return 0;
         }
         Document groupedBatch = source;
         Document taggedMerge;

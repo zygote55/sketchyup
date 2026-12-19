@@ -23,6 +23,7 @@
 #include "app/sheets_tray.hpp"
 #include "app/unit_display.hpp"
 #include "automation/measurements.hpp"
+#include "core/placement_layout.hpp"
 #include "io/document_io.hpp"
 #include <QAction>
 #include <QActionGroup>
@@ -358,6 +359,9 @@ Window::Window(QWidget *parent, AssistantPanel::HostServices assistantServices)
     sideTabs_->setAccessibleName("Model panels and assistant");
     sideTabs_->setTabBarAutoHide(true);
     sideTabs_->addTab(tray_, "Model");
+    assistantServices.busy = [this] {
+        return fileOperation_ || replacingDocument_ || closePending_;
+    };
     assistant_ = new AssistantPanel(doc_, *viewport_, std::move(assistantServices), root);
     assistant_->hide();
     // R094.a: the workspace and the side panel share a splitter, built here so the GL viewport
@@ -418,6 +422,19 @@ Window::Window(QWidget *parent, AssistantPanel::HostServices assistantServices)
     QObject::connect(edgeTextureChip_, &QPushButton::clicked, this,
                      [this] { findChild<QAction *>("view.styles")->trigger(); });
     bottomLayout->addWidget(edgeTextureChip_);
+    mcpStatus_ = new QPushButton("MCP Inspect active");
+    mcpStatus_->setObjectName("mcpInspectStatus");
+    mcpStatus_->setToolTip("Manage or revoke the local MCP connection");
+    mcpStatus_->hide();
+    connect(mcpStatus_, &QPushButton::clicked, this, &Window::showMcpConnection);
+    bottomLayout->addWidget(mcpStatus_);
+    proposalStatus_ = new QPushButton("MCP proposal");
+    proposalStatus_->setObjectName("mcpProposalReview");
+    proposalStatus_->hide();
+    connect(proposalStatus_, &QPushButton::clicked, this, &Window::showAssistantReview);
+    connect(assistant_, &AssistantPanel::externalReviewChanged, proposalStatus_,
+            &QWidget::setVisible);
+    bottomLayout->addWidget(proposalStatus_);
     auto *renderChip = new QPushButton;
     bottomLayout->addWidget(renderChip);
     render_ = new RenderPanel(doc_, *viewport_, *modelTabs, *renderChip, *this);
@@ -554,7 +571,7 @@ Window::Window(QWidget *parent, AssistantPanel::HostServices assistantServices)
     file->addSeparator();
     file->addAction(action("file.example", "Example courtyard", {}, [this] {
         if (canReplace())
-            demo();
+            buildDemoModel();
     }));
     file->addSeparator();
     file->addAction(action("file.units", "Document units…", {}, [this] { unitsSettings(); }));
@@ -593,6 +610,12 @@ Window::Window(QWidget *parent, AssistantPanel::HostServices assistantServices)
                            [this] { viewport_->revealHiddenGeometry(); }));
     edit->addAction(action("geometry.diagnose", "Geometry diagnostics…", {},
                            [this] { showGeometryDiagnostics(); }));
+    auto *clearance = action("geometry.clearance", "Check clearance…", {},
+                             [this] { showClearance(); }, ShortcutScope::Model);
+    clearance->setProperty("requiresSelection", true);
+    edit->addAction(clearance);
+    connect(edit, &QMenu::aboutToShow, this, &Window::syncClearance);
+    connect(viewport_, &Viewport::assistantPreviewChanged, this, &Window::syncClearance);
     auto *edgeAppearance = edit->addMenu("Edge appearance");
     const std::array<std::tuple<const char *, const char *, const char *, bool>, 6> edgeActions{
         {{"edge.hide", "Hide selected edges", "hidden", true},
@@ -651,6 +674,7 @@ Window::Window(QWidget *parent, AssistantPanel::HostServices assistantServices)
     edit->addAction(action("edit.move", "Move selection", {}, [this] {
         tool(Viewport::Tool::Move, "Choose a pivot and destination · Ctrl: copy");
     }));
+    addPlacementLayoutActions(edit);
     edit->addAction(action("edit.paint", "Set original face color…", {}, [this] {
         auto id = viewport_->selectedBody();
         if (!id)
@@ -665,6 +689,8 @@ Window::Window(QWidget *parent, AssistantPanel::HostServices assistantServices)
         }
     }));
     auto *draw = menuBar()->addMenu("&Draw");
+    draw->addAction(action("wall.plan", "Wall plan…", {}, [this] { wallPlanDialog(); },
+                           ShortcutScope::Model));
     auto *group = new QActionGroup(this);
     // The tool rail's groups (UX_DESIGN §2 item 2): the one place that says which group each
     // rail tool belongs to. Within a group the rail keeps its order; the wide rail is unchanged.
@@ -925,6 +951,10 @@ Window::Window(QWidget *parent, AssistantPanel::HostServices assistantServices)
     extensions->addAction(
         action("extensions.manage", "Manage extensions…", {}, [this] { extensionsDialog(); }));
     auto *view = menuBar()->addMenu("&View");
+    mcpConnectionAction_ =
+        action("view.mcpInspect", "Local &MCP Inspect or Propose…", {},
+               [this] { showMcpConnection(); });
+    view->addAction(mcpConnectionAction_);
     auto *hidden = action("selection.showHidden", "Show hidden geometry", {}, [this] {
         viewport_->showHiddenGeometry(findChild<QAction *>("selection.showHidden")->isChecked());
     });
@@ -1635,6 +1665,7 @@ void Window::tool(Viewport::Tool t, const QString &text) {
     measurements_->setPlaceholderText(measurementPlaceholder(t));
 }
 void Window::sync() {
+    syncMcpConnection();
     if (assistant_)
         assistant_->refresh();
     if (render_)
@@ -1660,6 +1691,7 @@ void Window::sync() {
         sheetExport_->documentChanged();
     if (terrainImport_)
         terrainImport_->documentChanged();
+    syncClearance();
     syncTerrainActions();
     if (auto *exportSheets = findChild<QAction *>("file.exportSheets");
         exportSheets && workspace_ == Workspace::Model && !assistantFenced_)
@@ -1696,6 +1728,15 @@ void Window::sync() {
     findChild<QAction *>("selection.showHidden")
         ->setChecked(viewport_->selectionState().showingHidden());
     const auto &selection = viewport_->selectionState().entities();
+    const bool wholePlacements =
+        !viewport_->componentScope() && selection.size() <= maxLayoutPlacements &&
+        std::all_of(selection.begin(), selection.end(), [&](auto e) {
+            const auto found = doc_.bodies().find(e.body);
+            return e.kind == SelectionKind::Body && found != doc_.bodies().end() &&
+                   !found->second->terrainTile;
+        });
+    findChild<QAction *>("layout.align")->setEnabled(wholePlacements && selection.size() >= 2);
+    findChild<QAction *>("layout.distribute")->setEnabled(wholePlacements && selection.size() >= 3);
     const bool selectedEdges = !selection.empty() && selection.size() <= 4096 &&
                                std::all_of(selection.begin(), selection.end(), [](auto entity) {
                                    return entity.kind == SelectionKind::Edge;
@@ -1826,18 +1867,35 @@ bool Window::save(bool saveAs) {
         return false;
     }
 }
-bool Window::canReplace() {
-    // R096.f2: a terrain replay belongs to this document; replacing it cancels the replay.
-    if (auto *job = TerrainReplayJob::running())
-        job->cancel();
-    if (fileOperation_) {
-        status_->setText("Wait for the current file operation to finish.");
-        return false;
-    }
+bool Window::retireModelProposals() {
     if (assistant_ && assistant_->uncertain()) {
         status_->setText("Reconcile the assistant outcome before replacing or closing this model.");
         return false;
     }
+    stopMcpConnection();
+    try {
+        if (assistant_ && !assistant_->retireForClose()) {
+            showAssistantReview();
+            status_->setText("Resolve proposal cleanup before replacing or closing this model.");
+            return false;
+        }
+    } catch (const std::exception &e) {
+        status_->setText(QString::fromUtf8(e.what()));
+        return false;
+    }
+    return true;
+}
+bool Window::canReplace() {
+    // R096.f2: a terrain replay belongs to this document; replacing it cancels the replay.
+    if (auto *job = TerrainReplayJob::running())
+        job->cancel();
+    if (fileOperation_ || replacingDocument_) {
+        status_->setText("Wait for the current file operation to finish.");
+        return false;
+    }
+    QScopedValueRollback replacing(replacingDocument_, true);
+    if (!retireModelProposals())
+        return false;
     if (doc_.dirty()) {
         const auto choice = QMessageBox::warning(
             this, "Unsaved changes", "Save this model before continuing?",
@@ -2093,6 +2151,12 @@ void Window::palette() {
     }
 }
 void Window::demo() {
+    if (!retireModelProposals())
+        return;
+    assistant_->closeSession();
+    buildDemoModel();
+}
+void Window::buildDemoModel() {
     Document d;
     auto box = [&](double x, double y, double w, double h, double z, const char *name,
                    std::array<float, 3> color) {

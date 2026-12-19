@@ -1,10 +1,17 @@
 #include "app/surface_format.hpp"
 #include "app/window.hpp"
+#include "automation/commands.hpp"
 #include "io/document_io.hpp"
+#include "placement_layout_fixture.hpp"
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <iomanip>
 #include <iostream>
 #include <numbers>
@@ -37,6 +44,85 @@ void movePointer(Viewport &view, Vec3 point) {
     QCoreApplication::sendEvent(&view, &event);
     QCoreApplication::processEvents();
 }
+void placementLayout(Window &window) {
+    layout_test::CabinetLayout fixture;
+    auto &doc = window.document();
+    auto *view = window.viewport();
+    doc = fixture.doc;
+    view->refresh();
+    view->enterContext(fixture.frame);
+    SelectionSet selected;
+    for (auto id : fixture.cabinets)
+        selected.insert({id, SelectionKind::Body, 0});
+    view->selectEntities(selected);
+
+    auto submit = [&](const char *name, const auto &fields) {
+        auto *action = window.findChild<QAction *>(name);
+        check(action && action->isEnabled(), "Layout action is enabled for selected cabinets");
+        std::exception_ptr failure;
+        QTimer::singleShot(0, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            try {
+                check(dialog && dialog->objectName() == "placementLayoutDialog", "Layout opens a form");
+                auto *frame = dialog->findChild<QComboBox *>("layoutFrame");
+                check(frame && frame->currentData().toString() == QString::number(fixture.frame),
+                      "The form defaults to the rotated editing context");
+                auto *buttons = dialog->findChild<QDialogButtonBox *>();
+                auto *apply = buttons ? buttons->button(QDialogButtonBox::Ok) : nullptr;
+                check(apply && !apply->isEnabled(), "Layout waits for explicit fixed placements");
+                for (const auto &[field, value] : fields) {
+                    auto *control = dialog->findChild<QComboBox *>(field);
+                    check(control && control->findData(value) >= 0, "Layout choice is available");
+                    control->setCurrentIndex(control->findData(value));
+                }
+                check(apply->isEnabled(), "Complete choices enable layout");
+                check(frame->findData(QString::number(fixture.cabinets[0])) >= 0 &&
+                          frame->findData(QString::number(fixture.cabinets[1])) < 0,
+                      "Only fixed placements supply additional frames");
+                apply->click();
+            } catch (...) {
+                failure = std::current_exception();
+                if (dialog)
+                    dialog->reject();
+            }
+        });
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(&timeout, &QTimer::timeout, [] {
+            if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                modal->reject();
+        });
+        timeout.start(1500);
+        action->trigger();
+        if (failure)
+            std::rethrow_exception(failure);
+    };
+    using Field = std::pair<const char *, QString>;
+    submit("layout.align", std::array{Field{"layoutAxis", "y"}, Field{"layoutAlignment", "center"},
+                                     Field{"layoutAnchor", QString::number(fixture.cabinets[0])}});
+    submit("layout.distribute",
+           std::array{Field{"layoutStart", QString::number(fixture.cabinets[0])},
+                      Field{"layoutEnd", QString::number(fixture.cabinets[2])}});
+    fixture.checkGaps(doc);
+    const auto beforeRepeat = doc.revision();
+    submit("layout.distribute",
+           std::array{Field{"layoutStart", QString::number(fixture.cabinets[0])},
+                      Field{"layoutEnd", QString::number(fixture.cabinets[2])}});
+    check(doc.revision() == beforeRepeat, "Repeating equal spacing makes no new edit");
+    check(doc.history().total == fixture.doc.history().total + 2 &&
+              view->selectionState().entities() == selected, "Each layout adds one edit and keeps selection");
+    auto scripted = fixture.doc;
+    executeBatch(scripted, {{"apiVersion", 1}, {"documentId", QString::fromStdString(scripted.identity())},
+                            {"expectedRevision", QString::number(scripted.revision())},
+                            {"commands", QJsonArray{fixture.alignment(), fixture.distribution()}}});
+    for (const auto &[id, body] : scripted.bodies())
+        check(*doc.bodies().at(id) == *body, "Native form and scripted batch agree on geometry");
+    window.findChild<QAction *>("edit.undo")->trigger();
+    layout_test::near(fixture.extent(doc, fixture.cabinets[1], 0).first, 2.8,
+                      "Native undo restores the original spacing");
+    window.findChild<QAction *>("edit.redo")->trigger();
+    fixture.checkGaps(doc);
+}
 int main(int argc, char **argv) {
     QSurfaceFormat format;
     format.setVersion(3, 3);
@@ -56,7 +142,8 @@ int main(int argc, char **argv) {
         window.show();
         check(QTest::qWaitForWindowExposed(&window), "Transform window exposed");
         window.activateWindow();
-        check(QTest::qWaitForWindowActive(&window), "Transform window active");
+        // Exposure alone can precede keyboard activation on Wayland.
+        check(QTest::qWaitFor([&] { return window.isActiveWindow(); }), "Transform window active");
         doc.addFace({{{0, 0, 0}, {4, 0, 0}, {4, 3, 0}, {0, 3, 0}}});
         view->refresh();
         view->setDrawingPlane(DrawingPlane{});
@@ -64,6 +151,8 @@ int main(int argc, char **argv) {
         view->fit();
         view->setSelection(1, 5);
         view->setFocus();
+        check(QTest::qWaitFor([&] { return view->hasFocus() && QApplication::activeWindow() == &window; }),
+              "Transform viewport has keyboard focus");
         QTest::keyClick(view, Qt::Key_M);
         check(view->tool() == Viewport::Tool::Move, "M activates native Move");
         const auto original = doc.bodies().at(1);
@@ -279,8 +368,9 @@ int main(int argc, char **argv) {
         view->refresh();
         check(doc.bodies().size() == 2 && doc.worldTransform(2).point({}) == Vec3{5, 0, 0},
               "Hierarchy copy undoes once");
-        std::cout << "Native move/rotate/scale/flip, pivots, copy amendment, local axes, pointer "
-                     "parity, cancel and lock guards passed; DPR="
+        placementLayout(window);
+        std::cout << "Native move/rotate/scale/flip, placement layout, pivots, copy amendment, "
+                     "local axes, pointer parity, cancel and lock guards passed; DPR="
                   << view->devicePixelRatioF() << '\n';
         return 0;
     } catch (const std::exception &error) {

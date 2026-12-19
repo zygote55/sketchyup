@@ -135,8 +135,8 @@ QJsonObject sessionCapabilities() {
     return {{"apiVersion", 1},
             {"transport", "Bounded JSON lines over stdin/stdout"},
             {"operations", operations},
-            {"inspection", inspectionSessionCapabilities()},
-            {"transactions", transactionCapabilities()},
+            {"inspection", inspectionSessionCapabilities(InspectionSurface::External)},
+            {"transactions", transactionCapabilities(InspectionSurface::External)},
             {"limits", QJsonObject{{"wireBytes", sessionWireBytes},
                                    {"responseBytes", sessionResponseBytes},
                                    {"correlationIdBytes", 128},
@@ -257,6 +257,44 @@ QJsonObject AutomationSession::save(const QJsonObject &request) {
     return result;
 }
 QJsonObject AutomationSession::execute(const QJsonObject &request) {
+    return dispatch(request, InspectionSurface::External);
+}
+QJsonObject AutomationSession::statusCompact(const QString &id, const QString &hash) {
+    return compactOutcome(id, hash, &TransactionCoordinator::statusCompact);
+}
+QJsonObject AutomationSession::commitCompact(const QString &id, const QString &hash) {
+    return compactOutcome(id, hash, &TransactionCoordinator::commitCompact);
+}
+QJsonObject AutomationSession::cancelCompact(const QString &id, const QString &hash) {
+    return compactOutcome(id, hash, &TransactionCoordinator::cancelCompact);
+}
+QJsonObject AutomationSession::reconcileCompact(const QString &id, const QString &hash) {
+    return compactOutcome(id, hash, &TransactionCoordinator::reconcileCompact);
+}
+QJsonObject AutomationSession::compactOutcome(
+    const QString &id, const QString &hash,
+    QJsonObject (TransactionCoordinator::*operation)(const QString &, const QString &)) {
+    (void)actor_->document();
+    if (closed_)
+        fail("SESSION_CLOSED", "Session has closed");
+    if (active_)
+        fail("REENTRANT_TRANSACTION", "Session cannot reenter itself");
+    if (saveUnknown_ && (operation == &TransactionCoordinator::commitCompact ||
+                         operation == &TransactionCoordinator::cancelCompact))
+        fail("SAVE_OUTCOME_UNKNOWN",
+             "Reopen and inspect the save destination before dependent operations");
+    struct Guard {
+        bool &active;
+        ~Guard() { active = false; }
+    } guard{active_};
+    active_ = true;
+    auto result = (actor_.get()->*operation)(id, hash);
+    if (operation != &TransactionCoordinator::statusCompact &&
+        (result["status"] == "committed" || result["status"] == "aborted"))
+        transactions_->releaseCompact(id);
+    return result;
+}
+QJsonObject AutomationSession::dispatch(const QJsonObject &request, InspectionSurface surface) {
     (void)actor_->document();
     if (closed_)
         fail("SESSION_CLOSED", "Session has closed");
@@ -274,7 +312,7 @@ QJsonObject AutomationSession::execute(const QJsonObject &request) {
     if (request.contains("operation") == request.contains("query"))
         fail("INVALID_REQUEST", "Choose exactly one registered operation or query");
     if (request.contains("query"))
-        return inspection_.execute(actor_->document(), request);
+        return inspection_.execute(actor_->document(), request, nullptr, surface);
     const auto operation = request["operation"].toString();
     if (operation == "session.describe" || operation == "session.capabilities") {
         inspection_detail::validateParameters(request, schema(operation));
@@ -293,7 +331,7 @@ QJsonObject AutomationSession::execute(const QJsonObject &request) {
         inspection_detail::validateParameters(request, reportScheduleSchema());
         return reportScheduleOperation(actor_->document(), request, reportScheduleStorePath());
     }
-    return transactions_->execute(request);
+    return transactions_->execute(request, surface);
 }
 QJsonObject automationFailure(const std::exception &error) {
     QString code = "INVALID_OPERATION";

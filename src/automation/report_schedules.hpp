@@ -69,7 +69,8 @@ class ReportScheduleStore {
 
 // A schedule's references must still resolve in the document. Refuses NOT_FOUND and names every
 // missing tag, material and definition ID in its details (ADR 0175 §7: never run with fewer
-// filters).
+// filters). Architectural bindings are resolved in the report pass, which emits broken-reference
+// warnings alongside the remaining quantities.
 void requireResolvedScheduleIds(const Document &doc, const QJsonObject &request);
 
 // The session's report.schedule operation (ADR 0175 §8): {apiVersion, operation, documentId,

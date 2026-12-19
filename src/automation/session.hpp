@@ -1,4 +1,5 @@
 #pragma once
+#include "automation/compact_steps.hpp"
 #include "automation/inspection_session.hpp"
 #include "automation/transactions.hpp"
 #include <QLockFile>
@@ -15,14 +16,29 @@ class AutomationSession {
     };
     explicit AutomationSession(Options options);
     ~AutomationSession();
+    bool outcomeUncertain() const { return actor_->uncertain(); }
     QJsonObject execute(const QJsonObject &request);
     QJsonObject respond(const QJsonObject &envelope);
+    // Trusted compact caller checks the bound document and epoch before selecting an identity.
+    QJsonObject statusCompact(const QString &requestId, const QString &payloadHash);
+    QJsonObject commitCompact(const QString &requestId, const QString &payloadHash);
+    QJsonObject cancelCompact(const QString &requestId, const QString &payloadHash);
+    QJsonObject reconcileCompact(const QString &requestId, const QString &payloadHash);
+    QJsonObject applyCompact(const QJsonObject &request, const CompactStepBatch &steps,
+                             const CompactTargetResolver &resolve);
     void close();
     // Read-only view for trusted in-process harnesses (for example undo/recovery
     // postconditions). Requests never reach it; mutation stays behind execute().
     const Document &document() const;
 
   private:
+    friend class AssistantTask;
+    friend class CompactDrafts;
+    const Document &compactSnapshot(const QString &transactionId, int expectedVersion) const;
+    QJsonObject dispatch(const QJsonObject &request, InspectionSurface surface);
+    QJsonObject compactOutcome(
+        const QString &requestId, const QString &payloadHash,
+        QJsonObject (TransactionCoordinator::*operation)(const QString &, const QString &));
     std::unique_ptr<TransactionCoordinator> actor_;
     std::unique_ptr<TransactionDispatcher> transactions_;
     InspectionSession inspection_;

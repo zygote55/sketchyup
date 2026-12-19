@@ -20,10 +20,20 @@ void Viewport::setAssistantPreview(std::shared_ptr<const Document::PreparedEdit>
         assistantPreview_.reset();
         assistantTriangles_.clear();
         assistantLines_.clear();
+        if (wallRoomPreviewHidden_) {
+            wallRoomPreviewHidden_ = false;
+            emit wallRoomPreviewVisibilityChanged();
+        }
         update();
+        emit assistantPreviewChanged();
         throw;
     }
+    if (wallRoomPreviewHidden_ != hasAssistantPreview()) {
+        wallRoomPreviewHidden_ = hasAssistantPreview();
+        emit wallRoomPreviewVisibilityChanged();
+    }
     update();
+    emit assistantPreviewChanged();
 }
 bool Viewport::hasAssistantPreview() const {
     return assistantPreview_ && doc_.canApply(*assistantPreview_);
@@ -140,12 +150,19 @@ void Viewport::drawAssistantPreview() {
         assistantFocus_ = 0;
         setAccessibleDescription({});
         assistantPreviewDirty_ = true;
+        wallRoomPreviewHidden_ = false;
+        // The Outliner must never rebuild while the GL paint pass is active.
+        QMetaObject::invokeMethod(this, &Viewport::wallRoomPreviewVisibilityChanged,
+                                  Qt::QueuedConnection);
     }
     if (assistantPreview_ && assistantPreviewPresentation_ != presentationRevision_) {
         try {
             rebuildAssistantPreview();
         } catch (const std::exception &error) {
+            wallRoomPreviewHidden_ = false;
             setAssistantPreview({});
+            QMetaObject::invokeMethod(this, &Viewport::wallRoomPreviewVisibilityChanged,
+                                      Qt::QueuedConnection);
             emit message(QString::fromUtf8(error.what()));
         }
     }

@@ -29,6 +29,7 @@ def render(cli):
         'transactions': core['transactions']['operations'],
         'session': session['operations'],
         'mcpProtocolVersion': mcp['protocolVersion'], 'mcpTools': mcp['tools'],
+        'mcpBindingExceptions': mcp['bindingExceptions'],
         'recipe': discover(cli, '--recipe-capabilities'),
         'extensions': discover(cli, '--extension-capabilities'),
     }
@@ -47,11 +48,14 @@ def render(cli):
     ]
     for key, title in [('commands', 'Model commands'), ('inspection', 'Bounded queries'),
                        ('transactions', 'Transactions'), ('session', 'Session operations'),
-                       ('mcpTools', 'MCP tools')]:
+                       ('mcpTools', 'Full headless MCP tools')]:
         entries = reference[key]
         assert isinstance(entries, list) and entries, key
         lines += [f'## {title}', '', '| Name | Purpose | Required parameters |',
                   '| --- | --- | --- |']
+        if key == 'mcpTools':
+            lines[-2:] = ['| Name | Purpose | Required parameters | Bindings | Effect |',
+                          '| --- | --- | --- | --- | --- |']
         for entry in entries:
             # Some session operations are described as names; schemas for their
             # shared query/transaction calls are in the corresponding registries.
@@ -63,10 +67,34 @@ def render(cli):
                 purpose = entry.get('label', entry.get('description', ''))
                 required = schema.get('required', [])
             purpose = ' '.join(purpose.split()).replace('|', '&#124;')
-            lines.append(f'| `{name}` | {purpose} | ' +
-                         ', '.join(f'`{field}`' for field in required) + ' |')
+            row = f'| `{name}` | {purpose} | ' + ', '.join(f'`{field}`' for field in required)
+            if key == 'mcpTools':
+                contract = entry['_meta']['sketchyup.org/contract']
+                row += ' | ' + ', '.join(contract['bindings']) + ' | ' + contract['effect']
+            lines.append(row + ' |')
         lines += ['']
-    lines += ['## Versioned discovery', '',
+    lines += [
+        'Tool input examples use illustrative identities. Substitute the current document',
+        'and the revision, entity references or transaction identities returned by prior calls.',
+        'The binding column lists where an operation is available. The schemas here describe',
+        'only the full headless MCP projection.', '',
+        'Validate successful `structuredContent` with `outputSchema`. For `isError: true`,',
+        'use `_meta["sketchyup.org/contract"].errorOutputSchema` from the tool definition.',
+        'Invalid JSON-RPC parameters use the standard RPC error response.', '',
+        'The full `tools/list` response fits on one page with at most 128 tools and',
+        '512 KiB including JSON-RPC framing and the trailing LF.', '',
+        '| Form | Binding | Route |', '| --- | --- | --- |',
+    ]
+    for item in mcp['bindingExceptions']:
+        lines.append(f"| {item['form']} | {item['binding']} | {item['replacement']} |")
+    lines += ['', '## Process example preconditions', '',
+              'Each advertised tool has a positive process test or a precondition recorded below.',
+              '', '| Tool | Unmet process fixture precondition |', '| --- | --- |']
+    for entry in mcp['tools']:
+        contract = entry['_meta']['sketchyup.org/contract']
+        if 'unmetProcessPrecondition' in contract:
+            lines.append(f"| `{entry['name']}` | {contract['unmetProcessPrecondition']} |")
+    lines += ['', '## Versioned discovery', '',
               '`--capabilities`, `--session-capabilities`, `--mcp-capabilities`,',
               '`--recipe-capabilities` and `--extension-capabilities` return these',
               'registries without opening a model or contacting a provider.',

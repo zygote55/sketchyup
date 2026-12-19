@@ -33,6 +33,9 @@ struct DrawingViewProjection {
 DrawingViewProjection drawingViewProjection(const DrawingViewRecord &view,
                                             const RenderCamera &sceneCamera);
 
+// Whether the projected text or anchor bounds intersect the view's frame.
+bool drawingAnnotationReachesFrame(const MeasuredAnnotation &annotation, const MeasuredPage &page);
+
 // SHA-256 (64 lowercase hex digits) over a canonical serialization of what the view
 // draws: page parameters, frame-millimetre line segments quantized to 0.001 mm with
 // hidden flags (endpoint-ordered, sorted), and the annotations that reach the frame

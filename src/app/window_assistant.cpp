@@ -34,6 +34,16 @@ void Window::toggleAssistant() {
         focusWorkspace();
     }
 }
+void Window::showAssistantReview() {
+    assistantShown_ = true;
+    layoutAssistant();
+    if (sideTabs_->indexOf(assistant_) >= 0)
+        sideTabs_->setCurrentWidget(assistant_);
+    if (narrowLayout() && (!overlayOpen_ || overlayKey_ != PanelKey::Assistant))
+        openOverlay(PanelKey::Assistant);
+    assistant_->refresh();
+    assistant_->focusComposer();
+}
 void Window::layoutAssistant() {
     if (!assistant_ || !sideTabs_)
         return;
@@ -94,6 +104,7 @@ void Window::assistantFence(bool uncertain) {
         auto *sheets = workspaceStack_->widget(1);
         assistantWidgetStates_.emplace_back(sheets, sheets->isEnabled());
         sheets->setEnabled(false);
+        syncClearance();
         if (recovery_) {
             assistantRecoveryInterval_ = recovery_->interval();
             recovery_->setInterval(0);

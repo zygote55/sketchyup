@@ -35,7 +35,7 @@ QJsonObject reportFileData(const QJsonObject &data);
 struct ReportFileOptions {
     QString path;                             // A new .csv or .json file; existing paths refused.
     QString format;                           // csv or json; empty means the path's extension.
-    QString metrics{"all"};                   // all, or a comma list of counts, areas, volumes.
+    QString metrics{"all"};                   // all, or a comma list of counts, areas, volumes, architecture.
     QString groupBy{"none"};                  // none, kind, tag, material or definition.
     bool visible{};                           // --visible: the `visible` filter.
     QStringList tags, materials, definitions; // Repeated --tag, --material, --definition IDs.

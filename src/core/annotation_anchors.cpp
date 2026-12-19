@@ -205,6 +205,24 @@ AnnotationAnchor remapAnnotationAnchor(const Document &before, const Document &a
                  entities.deleted.end())
             descendants.clear();
     }
+    // A wall's lineage also carries finishes across changed floor spans. Anchor
+    // identity follows the native projection role instead of that appearance lineage.
+    if (before.wallGraph() && before.wallGraph()->walls.contains(anchor.body)) {
+        const auto resolved = resolveAnnotationAnchor(after, anchor);
+        result.state = resolved.state;
+        if (resolved.state != AnchorState::Resolved)
+            return result;
+        const auto &oldBody = *before.bodies().at(anchor.body);
+        const auto &newBody = *after.bodies().at(anchor.body);
+        if (descendants != std::vector<Id>{anchor.entity} ||
+            (anchor.kind == AnchorKind::Edge &&
+             oldBody.topology.edges.at(anchor.entity) != newBody.topology.edges.at(anchor.entity))) {
+            result.state = AnchorState::Ambiguous;
+            return result;
+        }
+        result.fallback = resolved.point;
+        return result;
+    }
     require(descendants.size() <= 32768, "Annotation lineage exceeds descendant budget");
     const auto &record = *after.bodies().at(anchor.body);
     const auto &oldRecord = *before.bodies().at(anchor.body);

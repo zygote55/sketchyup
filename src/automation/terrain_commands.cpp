@@ -2822,6 +2822,7 @@ QJsonObject sourceProperties(bool importing) {
     return properties;
 }
 } // namespace
+QJsonObject terrainSourceInspectionProperties() { return sourceProperties(false); }
 namespace {
 // R095.c2 terrain.create_from_edges parameters.
 QJsonObject edgeProperties() {
@@ -2962,7 +2963,7 @@ QJsonArray terrainCommandSpecs() {
                                    {"maxLength", 20},
                                    {"description", "Terrain body"}}}},
              {"body"}),
-        spec("terrain.inspect_source", "Inspect terrain source", sourceProperties(false),
+        spec("terrain.inspect_source", "Inspect terrain source", terrainSourceInspectionProperties(),
              {"data", "format"}),
         spec("terrain.import", "Import terrain", sourceProperties(true), {"data", "format"}),
         spec("terrain.create_from_edges", "Create terrain", edgeProperties(), {"edges"}),

@@ -6,8 +6,12 @@
 [generated tool reference](TOOL_REFERENCE.md) lists every command and query, and the
 [modeling agent guide](AI_MODELING.md) describes the transports. Some sections below also describe the
 matching desktop command. The examples run from the repository root against a development build.
+See [the wall plan walkthrough](WALL_PLAN.md) for connected walls and room measurements.
 
-This reference moved here from the project README.
+The `headless` CMake preset builds the core only. To build `sketchyup-cli`
+without the desktop, configure with `SKETCHYUP_BUILD_CLI=ON` and
+`SKETCHYUP_BUILD_DESKTOP=OFF`. The CLI build requires Qt 6.8 or later
+(Core, Gui and Network), and the CLI runs without a display server.
 
 ## Inspection, sessions and transactions
 
@@ -30,6 +34,20 @@ with optional `--output MODEL` for an explicitly bound save destination. Create 
 new baseline with `--session --new --output MODEL --outcomes DIRECTORY`.
 `--session-capabilities` prints the shared schemas. Requests and replies use bounded
 JSON lines; see the [session protocol](decisions/0026-headless-session.md).
+Create a private outcome directory (mode `0700` on Unix) and keep input and
+output files outside it. A commit updates the live model. `document.save` writes
+the launcher's bound `--output` and can write its `.bak` file. After saving,
+reopen that copy as `--input` with the same outcomes. If the available input is
+older than a durable commit, `--recover-latest` recovers the stored candidate
+with the same outcomes directory and a separate output path. Saving the
+recovered revision remains a separate call. After a lost commit reply, use
+`transaction.status` with the original `documentId`, `requestId` and
+`payloadHash`. If it reports `reconciliationRequired: true` or a dependent
+operation returns `OUTCOME_UNKNOWN`, call `transaction.reconcile` with
+`apiVersion: 1`, `operation: "transaction.reconcile"` and `documentId` only.
+This operates on the bound store. Check the original identity again with
+`transaction.status` before continuing. If the result remains unknown, stop
+and report the uncertainty. Never submit a new edit to test the outcome.
 Use `assert.measurement` inside an edit batch or transaction to require a final
 body measurement to match an explicit expected value and absolute tolerance.
 It supports local/world dimensions, bounds, edge length, face area and validated
@@ -80,8 +98,28 @@ one transaction; adopted native before/after fixtures are also included.
 
 See the [recipe contract](decisions/0027-transaction-recipes.md) and
 `--recipe-capabilities`. A local MCP stdio client can use `--mcp` with the same
-explicit document/outcome options. It targets protocol 2026-07-28; see the
-[MCP contract](decisions/0028-local-mcp.md) and `--mcp-capabilities`.
+explicit document/outcome options. The server reads one JSON-RPC object per line.
+Every request needs the protocol version and client capabilities in `params._meta`.
+Send `server/discover`, then `tools/list` with the same metadata.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+```
+
+For compact discovery and offline setup checks, see the
+[MCP connection guide](MCP_CONNECTION.md). Use `--mcp --profile inspect --input MODEL`
+for read-only access. Use `--mcp --profile automate --input MODEL --outcomes DIR`
+for draft and publication tools. Adding `--output COPY` separately enables saving.
+
+The [installed modeling agent guide](AI_MODELING.md#connect-edit-and-reopen-over-stdio)
+has a runnable discovery, transaction, save and reconnect example. For the
+running build's options, use `--mcp-capabilities`. Claude Code 2.1.346 and Codex
+CLI 0.177.3 completed discovery and listing at `2026-07-28` with SketchyUp
+CLI 1.9.0 and [listed the five compact Inspect tools](verification/R131-compact-client-handshakes.md)
+in the development build. Cursor remains untested. Clients that send only `initialize` cannot
+connect. See the [client handshake record](verification/R123-client-handshakes.md)
+and [MCP contract](decisions/0028-local-mcp.md).
+
 For actual desktop selection and camera inspection, launch an explicit native
 model with `--mcp-inspection-socket` and connect using
 `sketchyup-cli --mcp-connect SOCKET`; see the
@@ -104,6 +142,28 @@ see [textured transfer](decisions/0064-textured-glb-export.md),
 The headless binding reports desktop selection as unavailable. The native binding
 exposes inspection only; staged mutation tools are currently available headlessly.
 
+
+## Read-only preflight checks
+
+In headless `--session` or `--mcp`, use the bounded queries
+`terrain.inspect_source` and `document.unused_records` against the current
+document ID and revision. Both return reports in `data`. See the
+[file query reference](AI_MODELING.md#inspect-a-file-session) for inventory,
+pagination, typed references and draft inspection.
+
+Run `terrain.inspect_source` and `document.purge_unused` with `dryRun: true`
+in separate `--script` batches against the authorized `--input` and omit
+`--output`. These operations leave the saved model and its revision unchanged.
+They produce no edit for `transaction.apply` in MCP or session mode. Read
+`inspection` for terrain source extents and the proposed origin, and
+`purgeOperations` for unused resource candidates. See the
+[copyable preflight batches](AI_MODELING.md#preflight-terrain-data-and-unused-resources).
+
+For terrain in an existing file session, run `entities.query` with
+`recursive: true` and `kind: "terrain"`. On servers lacking that filter,
+query recursively without `kind` and select rows with `ownerKind: "terrain"`.
+Use the root row's string `ref.body` as `body` in
+`terrain.describe`. Tiles can appear separately with `ownerKind: "geometry"`.
 
 ## Scripting examples
 

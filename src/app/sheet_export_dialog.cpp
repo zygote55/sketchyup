@@ -837,8 +837,8 @@ void SheetExportDialog::refreshList() {
     // The design's order: what blocks, what changed, fonts and other warnings, then the notes.
     static const QStringList order{
         "viewBroken",   "rasterUnavailable", "viewChanged", "fontSubstituted",
-        "fontOutlined", "missingGlyphs",     "itemBroken",  "sceneReferencesMissing",
-        "paperSmaller", "scaleSummary",      "rasterViews"};
+        "fontOutlined", "missingGlyphs",     "itemBroken",  "annotationBroken",
+        "sceneReferencesMissing", "paperSmaller", "scaleSummary", "rasterViews"};
     std::stable_sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) {
         auto rank = [](const QString &key) {
             const auto at = order.indexOf(key);

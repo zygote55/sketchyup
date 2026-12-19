@@ -3,6 +3,8 @@
 #include "app/unit_display.hpp"
 #include "automation/commands.hpp"
 #include "automation/entity_info.hpp"
+#include "automation/native_proposal.hpp"
+#include "automation/proposal_comparison.hpp"
 #include "integrations/chatgpt_auth.hpp"
 #include "integrations/credential_store.hpp"
 #include "integrations/ollama_provider.hpp"
@@ -21,6 +23,7 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -35,10 +38,63 @@
 #include <QStyle>
 #include <QTimer>
 #include <QUuid>
+#include <utility>
 #include <QVBoxLayout>
 namespace sketchy {
 namespace {
 using Phase = AssistantTask::Phase;
+using Pair = NativeProposalService::Pair;
+
+Pair sealedPair(const QJsonObject &result) {
+    const auto sealed = result.value("preview").toObject();
+    return {sealed.value("requestId").toString(), sealed.value("payloadHash").toString()};
+}
+
+bool validPair(const Pair &pair) {
+    return !pair.requestId.isEmpty() && !pair.payloadHash.isEmpty();
+}
+
+class ReviewButton final : public QPushButton {
+  public:
+    ReviewButton(const QString &text, const QString &name) : QPushButton(text) {
+        setObjectName(name);
+    }
+    void onReview(QObject &owner, std::function<Pair()> displayed,
+                  std::function<void(const Pair &)> action) {
+        this->displayed = std::move(displayed);
+        connect(this, &QPushButton::pressed, &owner, [this] {
+            if (!pointerDown)
+                pressed = this->displayed();
+        });
+        connect(this, &QPushButton::clicked, &owner, [this, action] {
+            const auto pair = pressed;
+            if (!pointerDown)
+                pressed = {};
+            action(pair);
+        });
+    }
+
+  protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            pointerDown = true;
+            pressed = displayed();
+        }
+        QPushButton::mousePressEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        QPushButton::mouseReleaseEvent(event);
+        if (event->button() == Qt::LeftButton) {
+            pointerDown = false;
+            pressed = {};
+        }
+    }
+
+  private:
+    std::function<Pair()> displayed;
+    Pair pressed;
+    bool pointerDown{};
+};
 QLabel *label(const QString &text, const QString &name = {}) {
     auto *value = new QLabel(text);
     value->setTextFormat(Qt::PlainText);
@@ -90,13 +146,24 @@ struct AssistantPanel::Impl {
     OpenAiCredentialStore credentials;
     ChatGptAuth chatgpt;
     bool pendingPlan{};
-    std::unique_ptr<NativeAssistantSession> session;
+    std::unique_ptr<NativeProposalService> proposals;
     std::unique_ptr<AssistantNetworkProvider> provider;
-    Document::SaveStamp scope, pendingScope;
+    Document::SaveStamp pendingScope;
     std::shared_ptr<const Document::PreparedEdit> preview;
     std::optional<AssistantTask::Options> pending;
     QString pendingProvider, error, shownQuestion, lastResult, taskPrompt;
-    bool pendingDirect{}, taskDirect{}, fenced{}, refreshing{};
+    bool pendingDirect{}, taskDirect{}, fenced{}, refreshing{}, embeddedReserved{};
+    bool externalAvailable{};
+    Pair embeddedPair, externalPair;
+    QString externalMessage;
+    std::shared_ptr<const Document::PreparedEdit> externalEdit;
+    int externalOffset{};
+    std::optional<int> nextExternalOffset;
+    QWidget *externalCard{};
+    QLabel *externalHeading{}, *externalState{}, *externalDetails{};
+    QPlainTextEdit *externalMeasurements{};
+    ReviewButton *externalApply{}, *externalDiscard{};
+    QPushButton *externalRetry{}, *externalPrevious{}, *externalNext{};
     QPointer<QDialog> setup, consent;
     QLabel *chip{}, *state{}, *contextLabel{}, *summary{}, *measure{}, *setupStatus{},
         *requestLabel{}, *explanationHeading{};
@@ -106,9 +173,8 @@ struct AssistantPanel::Impl {
     QCheckBox *selection{}, *context{}, *destructive{}, *shared{}, *activityToggle{};
     QComboBox *mode{};
     QListWidget *changes{};
-    QPushButton *send{}, *stopButton{}, *applyButton{}, *discard{}, *refine{}, *undo{},
-        *reconcileButton{}, *settings{};
-    QPushButton *bannerApply{}, *bannerDiscard{}, *manageUsage{};
+    QPushButton *send{}, *stopButton{}, *undo{}, *reconcileButton{}, *settings{}, *manageUsage{};
+    ReviewButton *applyButton{}, *discard{}, *refine{}, *bannerApply{}, *bannerDiscard{};
     QTimer refreshTimer;
     std::vector<Id> changedBodies;
     Impl(AssistantPanel &owner, Document &document, Viewport &view, HostServices services)
@@ -151,6 +217,62 @@ struct AssistantPanel::Impl {
         auto *body = new QWidget;
         auto *bodyLayout = new QVBoxLayout(body);
         bodyLayout->setContentsMargins(0, 0, 0, 0);
+        externalCard = new QWidget;
+        externalCard->setObjectName("assistantExternalReview");
+        auto *externalLayout = new QVBoxLayout(externalCard);
+        externalLayout->setContentsMargins(0, 0, 0, 0);
+        externalHeading = label("External MCP proposal");
+        externalLayout->addWidget(externalHeading);
+        externalState = label({}, "assistantExternalState");
+        externalDetails = label({}, "assistantExternalTarget");
+        externalMeasurements = new QPlainTextEdit;
+        externalMeasurements->setObjectName("assistantExternalMeasurements");
+        externalMeasurements->setAccessibleName("Measured proposal changes");
+        externalMeasurements->setReadOnly(true);
+        externalMeasurements->setTabChangesFocus(true);
+        externalMeasurements->setMinimumHeight(150);
+        externalMeasurements->setMaximumHeight(210);
+        externalLayout->addWidget(externalState);
+        externalLayout->addWidget(externalDetails);
+        auto *externalActions = new QHBoxLayout;
+        externalApply = new ReviewButton("&Apply", "assistantExternalApply");
+        externalDiscard = new ReviewButton("&Discard", "assistantExternalDiscard");
+        externalActions->addWidget(externalApply);
+        externalActions->addWidget(externalDiscard);
+        externalLayout->addLayout(externalActions);
+        externalRetry = button("Retry cleanup", "assistantExternalRetry");
+        externalLayout->addWidget(externalRetry);
+        reconcileButton = button("Reconcile outcome", "assistantReconcile");
+        externalLayout->addWidget(reconcileButton);
+        externalLayout->addWidget(externalMeasurements);
+        auto *externalPages = new QHBoxLayout;
+        externalPrevious = button("Previous", "assistantExternalPrevious");
+        externalNext = button("Next", "assistantExternalNext");
+        externalPages->addWidget(externalPrevious);
+        externalPages->addWidget(externalNext);
+        externalLayout->addLayout(externalPages);
+        bodyLayout->addWidget(externalCard);
+        const auto externalDisplayed = [this] { return externalPair; };
+        externalApply->onReview(owner, externalDisplayed,
+                            [this](const Pair &pair) { safe([&] { externalAction(pair, true); }); });
+        externalDiscard->onReview(owner, externalDisplayed,
+                            [this](const Pair &pair) { safe([&] { externalAction(pair, false); }); });
+        QObject::connect(externalRetry, &QPushButton::clicked, &owner, [this] {
+            safe([this] {
+                hostAction([this] {
+                    const auto outcome = proposals->retryCleanup();
+                    if (embeddedUncertain() && outcome.value("status") == "aborted")
+                        provider->reconcile();
+                });
+            });
+        });
+        QObject::connect(externalPrevious, &QPushButton::clicked, &owner, [this] {
+            safe([this] { showExternalMeasurements(std::max(0, externalOffset - 25)); });
+        });
+        QObject::connect(externalNext, &QPushButton::clicked, &owner, [this] {
+            if (nextExternalOffset)
+                safe([this] { showExternalMeasurements(*nextExternalOffset); });
+        });
         setupCard = new QWidget;
         auto *setupLayout = new QVBoxLayout(setupCard);
         setupLayout->addWidget(label("Choose a provider to use the assistant. You can keep "
@@ -196,26 +318,25 @@ struct AssistantPanel::Impl {
         QObject::connect(changes, &QListWidget::currentRowChanged, &owner,
                          [this](int row) { safe([this, row] { inspect(row); }); });
         auto *actions = new QHBoxLayout;
-        applyButton = button("Apply", "assistantApply");
-        discard = button("Discard", "assistantDiscard");
-        refine = button("Refine / re-plan", "assistantRefine");
+        applyButton = new ReviewButton("Apply", "assistantApply");
+        discard = new ReviewButton("Discard", "assistantDiscard");
+        refine = new ReviewButton("Refine / re-plan", "assistantRefine");
         actions->addWidget(applyButton);
         actions->addWidget(discard);
         layout->addLayout(actions);
         layout->addWidget(refine);
-        reconcileButton = button("Reconcile outcome", "assistantReconcile");
-        taskLayout->addWidget(reconcileButton);
         undo = button("Undo assistant change", "assistantUndo");
         taskLayout->addWidget(undo);
-        QObject::connect(applyButton, &QPushButton::clicked, &owner,
-                         [this] { safe([this] { apply(); }); });
-        QObject::connect(discard, &QPushButton::clicked, &owner,
-                         [this] { safe([this] { stop(); }); });
+        const auto embeddedDisplayed = [this] { return embeddedPair; };
+        applyButton->onReview(owner, embeddedDisplayed,
+                            [this](const Pair &pair) { safe([&] { applyEmbedded(pair); }); });
+        discard->onReview(owner, embeddedDisplayed,
+                            [this](const Pair &pair) { safe([&] { stopEmbedded(pair); }); });
         QObject::connect(reconcileButton, &QPushButton::clicked, &owner,
                          [this] { safe([this] { reconcile(); }); });
-        QObject::connect(refine, &QPushButton::clicked, &owner, [this] {
-            safe([this] {
-                stop();
+        refine->onReview(owner, embeddedDisplayed, [this](const Pair &pair) {
+            safe([&] {
+                stopEmbedded(pair);
                 this->owner.focusComposer();
             });
         });
@@ -289,7 +410,9 @@ struct AssistantPanel::Impl {
                          [this] { safe([this] { stop(); }); });
         auto *applyShortcut = new QShortcut(QKeySequence("Ctrl+Return"), &owner);
         applyShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        QObject::connect(applyShortcut, &QShortcut::activated, applyButton, &QPushButton::click);
+        applyShortcut->setAutoRepeat(false);
+        QObject::connect(applyShortcut, &QShortcut::activated, &owner,
+                         [this] { safe([this] { apply(); }); });
         auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), &owner);
         escape->setContext(Qt::WidgetWithChildrenShortcut);
         QObject::connect(escape, &QShortcut::activated, &owner,
@@ -299,16 +422,18 @@ struct AssistantPanel::Impl {
         auto *bannerLayout = new QHBoxLayout(banner);
         bannerLayout->setContentsMargins(6, 4, 6, 4);
         bannerLayout->addWidget(label("Preview — not in your model yet"));
-        bannerApply = button("Apply", "assistantBannerApply");
-        bannerDiscard = button("Discard", "assistantBannerDiscard");
+        bannerApply = new ReviewButton("Apply", "assistantBannerApply");
+        bannerDiscard = new ReviewButton("Discard", "assistantBannerDiscard");
         bannerLayout->addWidget(bannerApply);
         bannerLayout->addWidget(bannerDiscard);
-        QObject::connect(bannerApply, &QPushButton::clicked, applyButton, &QPushButton::click);
-        QObject::connect(bannerDiscard, &QPushButton::clicked, discard, &QPushButton::click);
+        bannerApply->onReview(owner, embeddedDisplayed,
+                            [this](const Pair &pair) { safe([&] { applyEmbedded(pair); }); });
+        bannerDiscard->onReview(owner, embeddedDisplayed,
+                            [this](const Pair &pair) { safe([&] { stopEmbedded(pair); }); });
         banner->hide();
         refreshTimer.setInterval(100);
         QObject::connect(&refreshTimer, &QTimer::timeout, &owner, [this] {
-            if (this->owner.isVisible() || provider || pending)
+            if (this->owner.isVisible() || proposals || pending)
                 safe([this] { refresh(); });
         });
         refreshTimer.start();
@@ -342,7 +467,7 @@ struct AssistantPanel::Impl {
         delete setup.data();
         delete consent.data();
         provider.reset();
-        session.reset();
+        proposals.reset();
         view.setAssistantPreview({});
         delete banner;
     }
@@ -353,6 +478,9 @@ struct AssistantPanel::Impl {
             pending.reset();
             error = QString::fromUtf8(e.what()).left(2048);
             state->setText(error);
+            if (externalAvailable)
+                externalState->setText(error);
+            releaseIdleEmbedded();
             if (setupStatus)
                 setupStatus->setText(error);
         }
@@ -375,8 +503,21 @@ struct AssistantPanel::Impl {
     bool configured() const {
         return configuredProvider() != "None" && !configuredModel().isEmpty();
     }
-    bool uncertain() const { return provider && provider->task().phase() == Phase::OutcomeUnknown; }
+    bool embeddedUncertain() const {
+        return provider && provider->task().phase() == Phase::OutcomeUnknown;
+    }
+    bool uncertain() const { return proposals && proposals->uncertain(); }
     bool busy() const { return pending || (provider && active(provider->task().phase())); }
+    bool gestureBusy() const {
+        return view.inspectionBusy() || QApplication::activeModalWidget() ||
+               (services.busy && services.busy());
+    }
+    void releaseIdleEmbedded() {
+        if (embeddedReserved && !busy()) {
+            proposals->releaseEmbedded();
+            embeddedReserved = false;
+        }
+    }
     bool undoCurrent() const {
         if (!provider || provider->task().result().value("applied") != true || !document.canUndo())
             return false;
@@ -435,11 +576,9 @@ struct AssistantPanel::Impl {
             result.allowedCommands.append({"component.edit", "component.glue"});
         return result;
     }
-    void ensureSession() {
-        if (session && document.owns(scope))
-            return;
-        provider.reset();
-        session.reset();
+    NativeProposalService &proposalService() {
+        if (proposals)
+            return *proposals;
         const auto root =
             services.outcomeRoot.isEmpty()
                 ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
@@ -447,10 +586,10 @@ struct AssistantPanel::Impl {
                 : services.outcomeRoot;
         const auto path = QDir(root).filePath(QString::fromStdString(document.identity()) + "/" +
                                               QUuid::createUuid().toString(QUuid::WithoutBraces));
-        session = std::make_unique<NativeAssistantSession>(
-            document, path, &view.selectionState(), [this] { return view.inspectionBusy(); },
-            services.transactions);
-        scope = document.saveStamp();
+        proposals = std::make_unique<NativeProposalService>(
+            document, path, NativeProposalService::Options{
+                services.transactions, &view.selectionState(), [this] { return gestureBusy(); }});
+        return *proposals;
     }
     void submit(const QString &prompt) {
         if (busy())
@@ -461,14 +600,18 @@ struct AssistantPanel::Impl {
         }
         if (prompt.trimmed().isEmpty() || prompt.size() > 4096)
             throw std::runtime_error("Enter a request of 1–4096 characters.");
-        if (view.inspectionBusy())
-            throw std::runtime_error("Finish the current modeling gesture first.");
+        if (gestureBusy())
+            throw std::runtime_error("Finish the current modeling gesture or dialog first.");
+        auto draftOptions = options(prompt);
+        releaseIdleEmbedded();
+        proposalService().reserveEmbedded();
+        embeddedReserved = true;
         provider.reset();
         preview.reset();
         view.setAssistantPreview({});
         lastResult.clear();
         error.clear();
-        pending = options(prompt);
+        pending = std::move(draftOptions);
         pendingScope = document.saveStamp();
         pendingDirect = mode->currentIndex() == 1;
         pendingProvider = pending->provider;
@@ -509,8 +652,7 @@ struct AssistantPanel::Impl {
             throw std::runtime_error(
                 "The model changed while connecting. Send again on the current model.");
         }
-        ensureSession();
-        auto task = std::make_unique<AssistantTask>(session->backend(), *pending);
+        auto task = std::make_unique<AssistantTask>(proposalService().embeddedBackend(), *pending);
         taskDirect = pendingDirect;
         taskPrompt = pending->prompt;
         if (pendingProvider == "OpenAI")
@@ -630,31 +772,76 @@ struct AssistantPanel::Impl {
     void showQuestion(const QJsonObject &card);
     void showPreview(const QJsonObject &result);
     void inspect(int row);
-    void apply() {
-        if (!provider)
-            return;
-        if (view.inspectionBusy() || QApplication::activeModalWidget())
-            throw std::runtime_error("Finish the current gesture or dialog before applying.");
+    void refreshExternal();
+    void refreshFence();
+    void showExternalMeasurements(int offset);
+    void hostAction(const std::function<void()> &action) {
         const auto before = document.revision();
-        provider->apply();
+        action();
         if (document.revision() != before) {
             view.refresh();
             emit owner.modelChanged();
         }
         refresh();
+    }
+    void externalAction(const Pair &pair, bool apply) {
+        if (!proposals || !validPair(pair) || pair != externalPair)
+            return;
+        if (apply && gestureBusy()) {
+            externalMessage = "Finish the current gesture or dialog, then apply again.";
+            externalState->setText(externalMessage);
+            return;
+        }
+        hostAction([&] {
+            externalMessage.clear();
+            try {
+                if (apply)
+                    proposals->apply(pair);
+                else
+                    proposals->discard(pair);
+            } catch (const std::exception &e) {
+                externalMessage = QString::fromUtf8(e.what()).left(512);
+            }
+        });
+    }
+    bool currentEmbedded(const Pair &pair) const {
+        if (!provider || provider->task().phase() != Phase::PreviewReady)
+            return false;
+        const auto review = proposals->embeddedReview();
+        return validPair(pair) && review && review->status == "pending" && review->pair == pair &&
+               sealedPair(provider->task().result()) == pair;
+    }
+    void applyEmbedded(const Pair &pair) {
+        if (!currentEmbedded(pair))
+            return;
+        if (gestureBusy())
+            throw std::runtime_error("Finish the current gesture or dialog before applying.");
+        hostAction([this] {
+            provider->apply();
+            if (embeddedUncertain() && !uncertain()) {
+                error = provider->task().result().value("error").toObject().value("message").toString();
+                provider->reconcile();
+            }
+        });
+    }
+    void apply() {
+        if (externalApply->isEnabled())
+            externalAction(externalPair, true);
+        else
+            applyEmbedded(embeddedPair);
     }
     void reconcile() {
-        if (!provider)
-            return;
-        const auto before = document.revision();
-        provider->reconcile();
-        if (document.revision() != before) {
-            view.refresh();
-            emit owner.modelChanged();
-        }
-        refresh();
+        if (embeddedUncertain())
+            hostAction([this] { provider->reconcile(); });
+        else if (proposals && proposals->uncertain())
+            hostAction([this] { proposals->reconcile(); });
     }
-    void stop() {
+    void stopEmbedded(const Pair &pair = {}) {
+        if (provider && provider->task().phase() == Phase::PreviewReady) {
+            if (!currentEmbedded(pair))
+                return;
+        } else if (validPair(pair) || uncertain())
+            return;
         pending.reset();
         credentials.cancel();
         if (chatgpt.busy())
@@ -663,22 +850,33 @@ struct AssistantPanel::Impl {
             consent->reject();
         if (provider)
             provider->cancel();
-        preview.reset();
-        view.setAssistantPreview({});
+        if (preview) {
+            preview.reset();
+            view.setAssistantPreview({});
+        }
         error.clear();
         refresh();
     }
+    void stop() {
+        if (externalDiscard->isEnabled())
+            externalAction(externalPair, false);
+        else
+            stopEmbedded(embeddedPair);
+    }
+    bool retireForClose() {
+        if (uncertain())
+            return false;
+        const auto pair = provider ? sealedPair(provider->task().result()) : Pair{};
+        stopEmbedded(pair);
+        const bool retired = !proposals || proposals->retireForClose();
+        refresh();
+        return retired && !uncertain() && (!proposals || !proposals->blocksClose());
+    }
     void closeSession() {
-        if (uncertain())
-            throw std::runtime_error(
-                "Reconcile the assistant outcome before replacing or closing this model.");
-        stop();
-        if (uncertain())
-            throw std::runtime_error("Assistant cancellation needs outcome reconciliation.");
+        if (!retireForClose())
+            throw std::runtime_error("Resolve proposal cleanup before replacing or closing this model.");
         provider.reset();
-        if (session)
-            session->close();
-        session.reset();
+        proposals.reset();
         lastResult.clear();
         refresh();
     }
@@ -1021,7 +1219,10 @@ void AssistantPanel::Impl::showQuestion(const QJsonObject &card) {
     }
 }
 void AssistantPanel::Impl::showPreview(const QJsonObject &result) {
-    const auto next = session->previewEdit(result.value("preview").toObject());
+    const auto review = proposals->embeddedReview();
+    if (!review || review->pair != sealedPair(result) || !review->edit)
+        throw std::runtime_error("This sealed assistant proposal is no longer available.");
+    const auto &next = review->edit;
     if (preview == next)
         return;
     preview = next;
@@ -1117,6 +1318,149 @@ void AssistantPanel::Impl::inspect(int row) {
                             {"before", before},
                             {"proposed", proposed}}));
 }
+void AssistantPanel::Impl::showExternalMeasurements(int offset) {
+    if (!externalEdit || !document.canApply(*externalEdit))
+        return;
+    const auto page = compareProposal(document, externalEdit->snapshot(), offset, 25);
+    externalOffset = page.value("offset").toInt();
+    const auto next = page.value("nextOffset");
+    nextExternalOffset = next.isDouble() ? std::optional(next.toInt()) : std::nullopt;
+    const auto length = [this](double value) {
+        return displayLength(value, document.displayUnits(), document.displayPrecision());
+    };
+    const auto measurements = [&length](const QJsonObject &side) {
+        if (side.isEmpty())
+            return QString("absent");
+        QStringList text;
+        const auto dimensions = side.value("dimensions").toObject();
+        if (dimensions.value("width").isDouble() && dimensions.value("height").isDouble()) {
+            text.append(QString("opening %1 × %2")
+                            .arg(length(dimensions.value("width").toDouble()),
+                                 length(dimensions.value("height").toDouble())));
+        }
+        for (const auto &space : {QString("world"), QString("local")}) {
+            const auto xyz = dimensions.value(space).toArray();
+            if (xyz.size() == 3)
+                text.append(QString("%1 %2 × %3 × %4")
+                                .arg(space, length(xyz[0].toDouble()), length(xyz[1].toDouble()),
+                                     length(xyz[2].toDouble())));
+        }
+        for (const auto &entry : side.value("warnings").toArray()) {
+            const auto warning = entry.toString();
+            if (warning == "measurement_limit")
+                text.append("measurement limit reached");
+            else if (warning == "no_finite_geometry")
+                text.append("no finite geometry");
+            else if (!warning.isEmpty())
+                text.append(QString(warning).replace('_', ' '));
+        }
+        return text.isEmpty() ? QString("no dimensions") : text.join(" · ");
+    };
+    QStringList lines;
+    const auto rows = page.value("changes").toArray();
+    const auto total = page.value("total").toInt();
+    if (rows.isEmpty())
+        lines.append("No measured entity differences.");
+    else
+        lines.append(QString("Comparison entries %1–%2 of %3")
+                         .arg(externalOffset + 1).arg(externalOffset + rows.size()).arg(total));
+    for (const auto &value : rows) {
+        const auto row = value.toObject();
+        const auto before = row.value("before").toObject();
+        const auto after = row.value("after").toObject();
+        const auto name = (after.isEmpty() ? before : after).value("name").toString().simplified();
+        const auto change = row.value("change").toString();
+        lines.append(QString("%1 · %2 #%3 · %4 scope%5")
+                         .arg(change, row.value("kind").toString(), row.value("id").toString(),
+                              row.value("scope").toString(),
+                              name.isEmpty() ? QString{} : " · " + name.left(100)));
+        lines.append("Before — " + measurements(before));
+        lines.append("Proposed — " + measurements(after));
+    }
+    externalMeasurements->setPlainText(lines.join('\n'));
+    externalPrevious->setEnabled(externalOffset > 0);
+    externalNext->setEnabled(nextExternalOffset.has_value());
+    const bool multiplePages = externalOffset > 0 || nextExternalOffset.has_value();
+    externalPrevious->setVisible(multiplePages);
+    externalNext->setVisible(multiplePages);
+}
+
+void AssistantPanel::Impl::refreshExternal() {
+    const auto review = proposals ? proposals->review() : std::nullopt;
+    const bool external = review && review->origin == NativeProposalService::Origin::External;
+    const bool retry = review && review->status == "retiring";
+    const bool unknown = uncertain();
+    const bool pending = external && review->status == "pending" && review->edit && !unknown;
+    if (external != externalAvailable) {
+        externalAvailable = external;
+        emit owner.externalReviewChanged(external);
+    }
+    externalCard->setVisible(external || retry || unknown);
+    externalHeading->setText(external ? "External MCP proposal" : "Assistant proposal");
+    externalApply->setVisible(pending);
+    externalDiscard->setVisible(pending);
+    externalApply->setEnabled(pending);
+    externalDiscard->setEnabled(pending);
+    externalRetry->setVisible(retry);
+    externalRetry->setEnabled(retry);
+    externalMeasurements->setVisible(pending);
+    externalDetails->setVisible(pending);
+    externalState->setVisible(pending || retry || unknown);
+    if (!pending) {
+        externalPair = {};
+        externalMessage.clear();
+        if (externalEdit) {
+            externalEdit.reset();
+            view.setAssistantPreview({});
+        }
+        externalPrevious->hide();
+        externalNext->hide();
+        if (unknown)
+            externalState->setText("Outcome unknown. Reconcile before editing or closing this model.");
+        else if (retry) {
+            const auto cause = review->reason == "EXPIRED" ? " The proposal expired."
+                             : review->reason == "STALE_REVISION" ? " The model or target changed."
+                                                                  : "";
+            externalState->setText(QString("Proposal cleanup could not be verified.%1").arg(cause));
+        }
+        return;
+    }
+    const auto target = review->summary.value("target").toString();
+    const auto scope = review->summary.value("scope").toString();
+    externalDetails->setText(QString("Target — %1\nScope — %2")
+        .arg(target.isEmpty() ? "Current document" : target,
+             scope.isEmpty() ? "See each comparison entry" : scope));
+    if (externalPair != review->pair || externalEdit != review->edit) {
+        externalPair = review->pair;
+        externalEdit = review->edit;
+        externalMessage.clear();
+        try {
+            view.setAssistantPreview(externalEdit);
+        } catch (const std::exception &) {
+            // Numerical review remains available if viewport preview cannot be built.
+        }
+        try {
+            showExternalMeasurements(0);
+        } catch (const std::exception &e) {
+            externalMeasurements->setPlainText(QString::fromUtf8(e.what()).left(512));
+            externalPrevious->hide();
+            externalNext->hide();
+        }
+    }
+    externalState->setText(externalMessage.isEmpty()
+        ? "Ready for review. Applying adds one undo entry." : externalMessage);
+}
+
+void AssistantPanel::Impl::refreshFence() {
+    refreshExternal();
+    const bool unknown = uncertain();
+    reconcileButton->setVisible(unknown);
+    if (fenced != unknown) {
+        fenced = unknown;
+        emit owner.fenceChanged(fenced);
+    }
+}
+
 void AssistantPanel::Impl::refresh() {
     if (refreshing)
         return;
@@ -1125,23 +1469,24 @@ void AssistantPanel::Impl::refresh() {
         bool &value;
         ~Reset() { value = false; }
     } reset{refreshing};
-    // Validate a waiting task before acquiring a display handle. This preserves
-    // the engine's Stale state instead of turning a human edit into Discard.
+    // The embedded task records why it stopped before retiring its sealed intent.
+    // External lifecycle maintenance still runs with no provider or listener.
     if (provider && (provider->task().phase() == Phase::PreviewReady ||
                      provider->task().phase() == Phase::AwaitingClarification))
         (void)provider->task().nextRequest();
+    if (proposals)
+        proposals->maintain();
+    releaseIdleEmbedded();
+    refreshFence();
     const bool unknown = uncertain();
-    if (fenced != unknown) {
-        fenced = unknown;
-        emit owner.fenceChanged(fenced);
-    }
     const bool working = busy();
     const bool ready = configured();
+    const bool composerAvailable = ready && !working && !externalAvailable && !unknown;
     manageUsage->setVisible(configuredProvider() == "OpenAI" && usesPlan());
-    setupCard->setVisible(!ready);
-    taskControls->setVisible(ready || provider != nullptr || !error.isEmpty());
-    composer->setEnabled(ready && !working);
-    send->setEnabled(ready && !working);
+    setupCard->setVisible(!ready && !externalAvailable && !unknown);
+    taskControls->setVisible(!externalAvailable && (ready || provider || !error.isEmpty()));
+    composer->setEnabled(composerAvailable);
+    send->setEnabled(composerAvailable);
     settings->setEnabled(!working);
     stopButton->setEnabled(working && !unknown);
     mode->setEnabled(!working);
@@ -1152,8 +1497,7 @@ void AssistantPanel::Impl::refresh() {
     for (auto *widget :
          std::initializer_list<QWidget *>{composer, mode, selection, context, destructive, shared,
                                           send, stopButton, contextLabel})
-        widget->setVisible(ready && !working);
-    contextLabel->setVisible(ready && !working);
+        widget->setVisible(composerAvailable);
     stopButton->setVisible(working && !unknown);
     contextLabel->setText(view.selectionSummary() +
                           QString(" · editing context #%1").arg(view.selectionState().context()));
@@ -1168,15 +1512,16 @@ void AssistantPanel::Impl::refresh() {
     requestLabel->setText(provider ? "You: " + taskPrompt : QString{});
     auto result = provider ? provider->task().result() : QJsonObject{};
     const auto phase = provider ? provider->task().phase() : Phase::Ready;
-    const bool staged = provider && phase == Phase::PreviewReady;
+    const bool staged = provider && phase == Phase::PreviewReady &&
+                        currentEmbedded(sealedPair(result)) && !unknown;
+    embeddedPair = staged ? sealedPair(result) : Pair{};
     applyButton->setVisible(staged);
     discard->setVisible(staged);
     stopButton->setVisible(working && !unknown && !staged);
-    refine->setVisible(provider && !unknown);
+    refine->setVisible(provider && !unknown && !externalAvailable);
     applyButton->setEnabled(staged);
     discard->setEnabled(staged);
-    refine->setEnabled(provider && !unknown);
-    reconcileButton->setVisible(unknown);
+    refine->setEnabled(provider && !unknown && !externalAvailable);
     undo->setVisible(result.value("applied") == true);
     undo->setEnabled(undoCurrent());
     changes->setVisible(staged && !changedBodies.empty());
@@ -1198,9 +1543,10 @@ void AssistantPanel::Impl::refresh() {
         }
     } else if (preview) {
         preview.reset();
-        view.setAssistantPreview({});
+        if (!externalEdit)
+            view.setAssistantPreview({});
     }
-    banner->setVisible(view.hasAssistantPreview());
+    banner->setVisible(staged && view.hasAssistantPreview());
     banner->setGeometry(8, 64, std::max(200, view.width() - 16), 50);
     banner->raise();
     bannerApply->setEnabled(staged);
@@ -1273,14 +1619,8 @@ void AssistantPanel::Impl::refresh() {
     if (staged && preview && taskDirect && !QApplication::activeModalWidget() &&
         !view.inspectionBusy()) {
         taskDirect = false;
-        const auto id = result.value("taskId");
-        QTimer::singleShot(0, &owner, [this, id] {
-            safe([this, id] {
-                if (provider && provider->task().result().value("taskId") == id &&
-                    provider->task().phase() == Phase::PreviewReady)
-                    apply();
-            });
-        });
+        const auto pair = embeddedPair;
+        QTimer::singleShot(0, &owner, [this, pair] { safe([&] { applyEmbedded(pair); }); });
     }
 }
 AssistantPanel::AssistantPanel(Document &document, Viewport &view, HostServices services,
@@ -1293,6 +1633,10 @@ void AssistantPanel::showSetup() {
 void AssistantPanel::focusComposer() {
     if (impl_->uncertain())
         impl_->reconcileButton->setFocus();
+    else if (impl_->externalApply->isEnabled())
+        impl_->externalApply->setFocus();
+    else if (impl_->externalRetry->isEnabled())
+        impl_->externalRetry->setFocus();
     else if (impl_->composer->isEnabled())
         impl_->composer->setFocus();
     else if (impl_->questionCard->isVisible()) {
@@ -1311,11 +1655,22 @@ void AssistantPanel::focusComposer() {
 void AssistantPanel::refresh() {
     impl_->safe([this] { impl_->refresh(); });
 }
+void AssistantPanel::refreshProposalReview() {
+    impl_->safe([this] { impl_->refreshFence(); });
+}
 bool AssistantPanel::uncertain() const { return impl_->uncertain(); }
+bool AssistantPanel::retireForClose() { return impl_->retireForClose(); }
+NativeProposalService &AssistantPanel::proposalService() { return impl_->proposalService(); }
 void AssistantPanel::closeSession() { impl_->closeSession(); }
 void AssistantPanel::submit(const QString &prompt) { impl_->submit(prompt); }
-void AssistantPanel::apply() { impl_->apply(); }
-void AssistantPanel::stop() { impl_->stop(); }
+void AssistantPanel::apply() {
+    impl_->refresh();
+    impl_->apply();
+}
+void AssistantPanel::stop() {
+    impl_->refresh();
+    impl_->stop();
+}
 void AssistantPanel::reconcile() { impl_->reconcile(); }
 QJsonObject AssistantPanel::result() const {
     return impl_->provider ? impl_->provider->task().result() : QJsonObject{};

@@ -30,8 +30,8 @@ QJsonObject spec(QString name, QJsonObject properties, QJsonArray required) {
                                        {"required", required},
                                        {"additionalProperties", false}}}};
 }
-QJsonArray catalog() {
-    auto schemas = inspectionCatalog();
+QJsonArray buildCatalog(InspectionSurface surface) {
+    auto schemas = inspectionCatalog(surface);
     for (qsizetype i = 0; i < schemas.size(); ++i) {
         auto entry = schemas[i].toObject();
         auto parameters = entry["parameters"].toObject();
@@ -47,13 +47,17 @@ QJsonArray catalog() {
     schemas.append(spec("snapshot.release", {{"snapshotId", tokenSchema()}}, {"snapshotId"}));
     return schemas;
 }
-void validate(const QJsonObject &request) {
+const QJsonArray &catalog(InspectionSurface surface) {
+    static const auto shared = buildCatalog(InspectionSurface::Shared);
+    static const auto external = buildCatalog(InspectionSurface::External);
+    return surface == InspectionSurface::External ? external : shared;
+}
+void validate(const QJsonObject &request, InspectionSurface surface) {
     if (QJsonDocument(request).toJson(QJsonDocument::Compact).size() > inspectionRequestBytes)
         fail("LIMIT_EXCEEDED", "Inspection request exceeds 16 KiB");
     if (request["apiVersion"] != 1)
         fail("UNSUPPORTED_VERSION", "Inspection session requires apiVersion 1");
-    static const auto schemas = catalog();
-    for (const auto &entry : schemas)
+    for (const auto &entry : catalog(surface))
         if (entry.toObject()["name"] == request["query"]) {
             inspection_detail::validateParameters(request,
                                                   entry.toObject()["parameters"].toObject());
@@ -74,11 +78,12 @@ bool sameEditor(const Selection &a, const Selection &b) {
            a.showingHidden() == b.showingHidden();
 }
 } // namespace
-QJsonObject inspectionSessionCapabilities() {
+QJsonObject inspectionSessionCapabilities(InspectionSurface surface) {
     auto result = inspectionCapabilities();
-    result["queries"] = catalog();
-    result["transport"] =
-        "Shared session API exposed by the headless CLI; MCP adapter remains R043";
+    result["queries"] = catalog(surface);
+    result["transport"] = surface == InspectionSurface::External
+                              ? "Headless JSON-lines session and stdio MCP inspection"
+                              : "Shared session API exposed by the headless CLI; MCP adapter remains R043";
     result["snapshot"] = QJsonObject{
         {"maximumCount", 4},
         {"retainedByteBudget", 32 * 1024 * 1024},
@@ -117,8 +122,8 @@ size_t InspectionSession::retainedBytes(const Document &live) const {
     return total;
 }
 QJsonObject InspectionSession::execute(const Document &live, const QJsonObject &request,
-                                       const Selection *editor) {
-    validate(request);
+                                       const Selection *editor, InspectionSurface surface) {
+    validate(request, surface);
     if (request["documentId"] != QString::fromStdString(live.identity()))
         fail("WRONG_DOCUMENT", "Inspection session document identity does not match");
     const auto expected = revision(request["expectedRevision"]);
@@ -168,7 +173,7 @@ QJsonObject InspectionSession::execute(const Document &live, const QJsonObject &
         return result;
     }
     if (!request.contains("snapshotId"))
-        return inspectDocument(live, request, editor);
+        return inspectDocument(live, request, editor, surface);
     const auto id = request["snapshotId"].toString();
     const auto found = snapshots_.find(id);
     if (found == snapshots_.end())
@@ -189,7 +194,7 @@ QJsonObject InspectionSession::execute(const Document &live, const QJsonObject &
     auto inspection = request;
     inspection.remove("snapshotId");
     auto result = inspectDocument(*snapshot.document, inspection,
-                                  snapshot.editor ? &*snapshot.editor : nullptr);
+                                  snapshot.editor ? &*snapshot.editor : nullptr, surface);
     // CPU work may take time; never publish a result that completed after expiry.
     const auto remaining =
         std::chrono::duration_cast<std::chrono::milliseconds>(snapshot.expires - now_()).count();

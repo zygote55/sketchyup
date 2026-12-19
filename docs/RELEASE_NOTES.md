@@ -1,5 +1,47 @@
 # SketchyUp release notes
 
+## 1.15.0 candidate
+
+This is the first integrated candidate after 1.9.0. The intermediate milestones
+were development branches. Qualification is in progress. No tag or package has
+been published for this candidate.
+
+### Revise a floor plan
+
+Open a copy of the [two-room example](../examples/architecture-plan.sketchyup)
+and follow [Wall plan](WALL_PLAN.md). The divider, its door and window, room
+areas and the linked 1:50 drawing move together. Recheck the sheet before
+accepting it. A label on a removed component keeps the last position recorded
+by this version. A file saved after deletion by an older writer cannot supply
+a missing position.
+
+The plan supports up to 64 straight walls at one level, 128 nodes and 256
+openings. Only fixed offsets and equal clear spacing drive opening positions.
+Check room diagnostics before using totals. A disconnected obstacle can
+suppress a room. Schedules are local to the document identity.
+
+### Automation and delivery
+
+The [file and desktop workflows](MCP_WORKFLOWS.md) use the compact MCP surface.
+Desktop proposals require a human decision in the bound window. File writes
+require a launcher grant. Sandboxed preview and sheet PDF helpers require a
+supported Linux x86-64 runtime. Numerical inspection remains available when a
+helper refuses a job. The embedded assistant retains its v6 evaluation surface.
+Live release results are pending the frozen candidate.
+
+### Upgrade and rollback
+
+The Arch package recipe targets `sketchyup-1.15.0-1` and the optional matching
+`sketchyup-ifc` package. Keep the 1.9.0 packages and a native backup before
+upgrading. To roll back, remove the matching IFC helper first, install
+`sketchyup-1.9.0-1`, then install the 1.9.0 IFC helper if needed.
+
+The reader accepts native schemas 1–37. Graph-free files retain the previous
+writer selection. A connected wall plan uses schema 36. Adding a driving rule
+uses 37 and releasing the final rule returns the plan to 36. The 1.9.0 reader
+stops at 35. Restore the backup to edit with that version. A GLB export carries
+geometry and cannot restore the editable plan.
+
 ## 1.9.0
 
 SketchyUp 1.9.0 is a minor release. It raises every model limit to the largest values measured on real hardware (R114 on an AMD Radeon RX 6800 XT, and R115). A model that fits the published limits is no longer refused by a format, an edit, the viewport or a budget that stopped it earlier. The file formats take the document's limits (R113), an edit validates only what it changes (R117), the viewport shows every texture inside the stored limit (R118), and a glTF mesh used by one node imports as a group (R119). It changes no document schema: 1.9.0 reads document versions 1 through 35 and writes 35 at most, as 1.8.0 does. The release is gated through its [M10 acceptance](M10_ACCEPTANCE.md#the-190-release); its record is [verification/G-1.9.0.md](verification/G-1.9.0.md), written at the release candidate.

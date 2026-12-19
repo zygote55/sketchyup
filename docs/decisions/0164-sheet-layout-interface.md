@@ -1311,6 +1311,12 @@ they are for everything lineage does not name.
   that model annotations and linked views use. Component placements are materialized with
   their own scene IDs, so the member body *is* the placement path; nested placements keep
   their members' IDs. No new representation and no new stored field.
+- **Deleted component labels (1.15).** After any explicit transfer is tried,
+  deleting a placement records the last world point of a label on a member in
+  the anchor fallback. The original IDs remain missing. The broken leader and
+  Reattach search project that fallback into the current view. Without a usable
+  mapping, the existing paper mark remains available. Older files cannot supply
+  a move that was never recorded.
 - **What is written.** Only the anchors (kind, body, entity, parameter and the world
   `fallback`). `lastMm` and every other field are untouched. The changes ride in the model
   edit's `drawingItems`: one history entry, and Undo and Redo restore the exact records.

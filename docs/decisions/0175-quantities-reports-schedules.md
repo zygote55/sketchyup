@@ -150,7 +150,8 @@ report never mutates the document.
 
 ```
 {
-  "metrics": [ "counts" | "areas" | "volumes" ] or "all",
+  "metrics": [ "counts" | "areas" | "volumes" | "architecture" ] or "all",
+  "architecture": { "rooms": [roomId …], "walls": [id …], "openings": [id …] },
   "groupBy": "none" | "kind" | "tag" | "material" | "definition",
   "filters": {
     "visibility": "all" (default) | "visible",
@@ -165,6 +166,13 @@ report never mutates the document.
 - `metrics` selects which of the result tables are computed and emitted
   (§6). `volumes` implies the invalid table, because the Verify line needs
   the unvalidated list.
+- The optional `architecture` object requires an explicit `architecture`
+  metric. Omitting the metrics or using `all` keeps the original three.
+  Each binding list pins that kind to its listed IDs. Omission includes
+  every current ID and an empty list includes none. The result echoes
+  the applied lists under `metadata.filters.architecture`. Architectural
+  rows describe the authored plan independently of other filters and
+  grouping. See [ADR 0191](0191-driving-dimensions.md).
 - `groupBy` keys the rows:
   - `none` — one row per table ("All");
   - `kind` — the `ownerKind` families of `entity.describe` (`geometry`,
@@ -192,7 +200,7 @@ report never mutates the document.
 
 ### Result
 
-Four tables (all rows in deterministic order, §6.1):
+The four default tables have deterministic row order (§6.1).
 
 1. **counts** — per group: `contexts` (materialized body records in scope),
    `instances` (materialized component placements, nested included),
@@ -210,6 +218,12 @@ Four tables (all rows in deterministic order, §6.1):
 Two information tables: a **terrain** table (per terrain: contexts,
 triangles, area; no volume column, §2.5) and, in the metadata, the
 sheet/view/item counts (§2.5).
+
+The optional `architecture` section has `rooms`, `walls`, `openings` and
+`warnings` arrays. Room areas use finished boundaries. Wall volumes subtract
+the full-thickness cuts. A missing pin yields a `broken_reference` warning.
+A room that cannot be measured because of a hole or ambiguous boundary is
+omitted and reported as a plan warning, including the affected wall IDs.
 
 ## 2. Counting rules (the Verify line)
 
@@ -396,7 +410,11 @@ Exact dialect, v1:
   `#units.volume`, `#precision=…`, `#metrics=…`, `#group_by=…`, then the
   applied filters (`#filters.visibility=…` always;
   `#filters.tags` / `#filters.materials` / `#filters.definitions` as set,
-  IDs semicolon-joined; `#filters.selection=1` when applied); then
+  IDs semicolon-joined, `#filters.selection=1` when applied). For explicitly
+  bound architectural rows, write `#filters.architecture.rooms=`,
+  `#filters.architecture.walls=` and `#filters.architecture.openings=`
+  in this order with semicolon-joined IDs. Skip omitted bindings and keep
+  the line with an empty value for an empty binding. Finish with
   `#sheets=…`, `#views=…`, `#items=…`. No other `#` lines.
 - **Column header row:** exactly
   `section,group,tag,material,definition,metric,value` — a single tidy
@@ -410,6 +428,10 @@ Exact dialect, v1:
   `non_manifold`, `inconsistent_winding`, `degenerate`,
   `self_intersection`, `ambiguous_containment`, `multiple_shells`,
   `analysis_limit`), then `terrain` (terrain ID order).
+  The explicit architectural metric appends `room`, `wall`, `opening` and
+  `architecture_warning` rows in the same order as JSON. The group column
+  identifies the bound record. Plan warnings use the affected wall IDs
+  joined by semicolons. The warning value is the machine-readable code.
 - **Quoting:** minimal RFC 4180 — a field is quoted only if it contains a
   comma, a double quote, a CR or an LF; embedded double quotes are
   doubled. Numbers are never quoted.
@@ -456,7 +478,7 @@ natively; CSV is the file format of record. No HTML/PDF report is added
 ```
 sketchyup-cli --input <model> --report <file.csv|file.json>
     [--schedule <name>]            # run a saved schedule instead of ad-hoc args
-    [--metrics counts,areas,volumes|all]
+    [--metrics counts,areas,volumes,architecture|all]
     [--group-by none|kind|tag|material|definition]
     [--visible]
     [--tag <id>] [--material <id>] [--definition <id>]

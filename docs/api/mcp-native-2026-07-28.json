@@ -3352,6 +3352,42 @@
                     "request": {
                         "additionalProperties": false,
                         "properties": {
+                            "architecture": {
+                                "additionalProperties": false,
+                                "properties": {
+                                    "openings": {
+                                        "items": {
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "maxItems": 256,
+                                        "minItems": 0,
+                                        "type": "array"
+                                    },
+                                    "rooms": {
+                                        "items": {
+                                            "maxLength": 24576,
+                                            "type": "string"
+                                        },
+                                        "maxItems": 128,
+                                        "minItems": 0,
+                                        "type": "array"
+                                    },
+                                    "walls": {
+                                        "items": {
+                                            "maxLength": 20,
+                                            "pattern": "^[1-9][0-9]*$",
+                                            "type": "string"
+                                        },
+                                        "maxItems": 64,
+                                        "minItems": 0,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [],
+                                "type": "object"
+                            },
                             "filters": {
                                 "additionalProperties": false,
                                 "properties": {
@@ -3420,11 +3456,12 @@
                                             "enum": [
                                                 "counts",
                                                 "areas",
-                                                "volumes"
+                                                "volumes",
+                                                "architecture"
                                             ],
                                             "type": "string"
                                         },
-                                        "maxItems": 3,
+                                        "maxItems": 4,
                                         "minItems": 1,
                                         "type": "array"
                                     }

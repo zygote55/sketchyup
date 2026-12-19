@@ -49,6 +49,8 @@ class TerrainImportError : public TerrainError {
 // changes nothing and records no edit (the batch then has no committed changes).
 ChangeReport executeTerrainCommand(Document &doc, const QJsonObject &command,
                                    QJsonObject *operation = nullptr);
+// Source fields shared by the script command and external inspection query.
+QJsonObject terrainSourceInspectionProperties();
 // terrain.inspect_source with base64 `data`.
 QJsonObject inspectTerrainCommand(const Document &doc, const QJsonObject &command);
 // The same two operations on source bytes, with the other command fields as options (the CLI

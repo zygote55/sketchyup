@@ -239,6 +239,9 @@ bool usesEdgeStrokes(const Document &document) {
 } // namespace
 
 int nativeDocumentVersionFor(const Document &document) {
+    if (const auto &graph = document.wallGraph())
+        return graph->rules.empty() ? nativeWallGraphDocumentVersion
+                                    : nativeWallRulesDocumentVersion;
     // Schema 35 (R107.b2): a reference image with a georeference.
     if (usesReferenceGeo(document))
         return nativeReferenceGeoDocumentVersion;

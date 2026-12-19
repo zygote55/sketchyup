@@ -1,4 +1,15 @@
-# SketchyUp 1.9.0 support matrix
+# SketchyUp support matrix
+
+## 1.15.0 candidate
+
+The [release notes](RELEASE_NOTES.md) describe the candidate upgrade from
+1.9.0. The [wall plan guide](WALL_PLAN.md) defines the supported geometry,
+links and reporting limits. Desktop Propose and file Automate have separate
+grants and approval rules. See [MCP workflows](MCP_WORKFLOWS.md). Native
+schemas 36 and 37 require a new reader. The published support declaration
+below stays in force until the M10 record is complete.
+
+## 1.9.0
 
 SketchyUp 1.9.0. This is the support declaration for the 1.9.0 release. It is the 1.8.0 declaration with the raised model
 limits of R113 to R119: the limits are the largest values measured on real hardware (R114, on the GPU PC) and set in R115, the

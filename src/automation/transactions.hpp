@@ -3,8 +3,9 @@
 namespace sketchy {
 inline constexpr int transactionRequestBytes = 64 * 1024;
 inline constexpr int transactionResponseBytes = 272 * 1024;
-QJsonArray transactionCatalog(int maximumTtlSeconds = 300);
-QJsonObject transactionCapabilities();
+QJsonArray transactionCatalog(int maximumTtlSeconds = 300,
+                              InspectionSurface surface = InspectionSurface::Shared);
+QJsonObject transactionCapabilities(InspectionSurface surface = InspectionSurface::Shared);
 class TransactionDispatcher {
   public:
     struct Limits {
@@ -15,10 +16,14 @@ class TransactionDispatcher {
     explicit TransactionDispatcher(TransactionCoordinator &actor);
     TransactionDispatcher(TransactionCoordinator &actor, Limits limits,
                           StagingSession::Now now = StagingSession::Clock::now);
-    QJsonObject execute(const QJsonObject &request);
+    QJsonObject execute(const QJsonObject &request,
+                        InspectionSurface surface = InspectionSurface::Shared);
     void clear();
+    void releaseCompact(const QString &requestId);
 
   private:
+    friend class AutomationSession;
+    friend class NativeProposalService;
     struct Applied {
         QString hash;
         QJsonObject reply;
@@ -29,6 +34,7 @@ class TransactionDispatcher {
         int version{};
         StagingSession::Clock::time_point expires;
         QJsonArray commands;
+        bool compact{};
         QJsonObject history, sealed;
         std::map<QString, Applied> applied;
         std::unique_ptr<StagingSession> stage;
@@ -41,11 +47,14 @@ class TransactionDispatcher {
     bool active_{};
     size_t charge(const Draft &draft) const;
     size_t retainedBytes() const;
+    const Document &compactSnapshot(const QString &id, int expectedVersion) const;
     void retire(const QString &id);
     void prune(const QString &skip = {});
     Draft &get(const QString &id);
     int remainingSeconds(const Draft &draft) const;
     QJsonObject describe(const QString &id, const Draft &draft) const;
-    QJsonObject run(const QJsonObject &request);
+    QJsonObject dispatch(const QJsonObject &request, InspectionSurface surface,
+                         CompactPreparation *compact);
+    QJsonObject run(const QJsonObject &request, InspectionSurface surface, CompactPreparation *compact);
 };
 } // namespace sketchy

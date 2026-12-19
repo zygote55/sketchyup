@@ -13,6 +13,7 @@
 #include "core/section_records.hpp"
 #include "core/site_origin.hpp"
 #include "core/units.hpp"
+#include "core/wall_graph.hpp"
 #include <deque>
 #include <functional>
 #include <optional>
@@ -20,6 +21,7 @@
 #include <stdexcept>
 namespace sketchy {
 struct ComponentVariant;
+struct WallPlan;
 using ComponentVariantsPtr = std::shared_ptr<const ComponentVariantIndex>;
 struct Change {
     Id id;
@@ -160,6 +162,9 @@ struct Edit {
     Id nextCameraPathFloor{};
     std::vector<RenderPresetChange> renderPresets{};
     Id nextRenderPresetFloor{};
+    std::optional<std::pair<std::optional<WallGraph>, std::optional<WallGraph>>> wallGraph{};
+    // The session's node high-water mark survives edits that remove the graph.
+    Id nextWallNodeFloor{};
 };
 using ChangeReport = std::map<Id, TopologyChanges>;
 // Running materialized-record totals compared with DocumentLimits::materialized.
@@ -198,6 +203,7 @@ class Document {
     class SaveStamp {
         friend class Document;
         StatePtr session, state;
+        Id wallNodeFloor{};
     };
     class PreparedEdit {
         friend class Document;
@@ -229,6 +235,8 @@ class Document {
     const ComponentInstances &instances() const { return instances_; }
     const HostedComponents &hostedComponents() const { return *hosted_; }
     const HostedPtr &hostedRecords() const { return hosted_; }
+    const std::optional<WallGraph> &wallGraph() const { return wallGraph_; }
+    Id nextWallNodeId() const { return nextWallNodeId_; }
     Id nextDefinitionId() const { return nextDefinitionId_; }
     const TagRecords &tags() const { return tags_; }
     Id nextTagId() const { return nextTagId_; }
@@ -280,7 +288,9 @@ class Document {
     void verifyIncrementalState() const;
     Id nextId() const { return nextId_; }
     const std::string &identity() const { return identity_; }
-    bool dirty() const { return state_ != savedState_; }
+    bool dirty() const {
+        return state_ != savedState_ || wallNodeFloorForSave() != savedWallNodeFloor_;
+    }
     bool canUndo() const { return !undo_.empty(); }
     bool canRedo() const { return !redo_.empty(); }
     size_t historyBytes() const { return historyBytes_; }
@@ -370,10 +380,13 @@ class Document {
     size_t bytesNotSharedWith(const Document &base) const;
     bool owns(const SaveStamp &stamp) const { return stamp.session == session_; }
     bool isCurrentSnapshot(const SaveStamp &stamp) const {
-        return owns(stamp) && stamp.state == state_;
+        return owns(stamp) && stamp.state == state_ && stamp.wallNodeFloor == wallNodeFloorForSave();
     }
     bool markSaved(const SaveStamp &stamp);
-    void markSaved() { savedState_ = state_; }
+    void markSaved() {
+        savedState_ = state_;
+        savedWallNodeFloor_ = wallNodeFloorForSave();
+    }
     // Recovered bytes are not an explicit save, even when there is no undo history.
     void markRecovered() { savedState_.reset(); }
     void restore(std::string identity, Id next, std::map<Id, BodyPtr> bodies,
@@ -393,7 +406,8 @@ class Document {
                  Id nextComponentDriverId = 1, std::optional<SiteOrigin> site = std::nullopt,
                  CameraPathRecords cameraPaths = {}, Id nextCameraPathId = 1,
                  RenderPresetRecords renderPresets = {}, Id nextRenderPresetId = 1,
-                 bool componentDraft = false);
+                 bool componentDraft = false, std::optional<WallGraph> wallGraph = std::nullopt,
+                 Id nextWallNodeFloor = 1);
 
   private:
     // Only the native decoder may adopt fresh, unaliased mutable body records.
@@ -401,6 +415,8 @@ class Document {
     // Defined only in components.cpp: the component draft restores the stored, validated
     // definitions of its document without validating or copying them again (R117, D-107).
     friend struct DocumentDraftAccess;
+    friend void appendWallOpeningChanges(const Document &, const WallGraph &, const WallPlan &,
+                                         Edit &, std::optional<Id>);
     // storedDefinitions: the definitions are the stored records of a validated document (a
     // component draft), so they are neither validated nor copied again (R117, D-107).
     void restoreRecords(bool decoderOwnsBodies, bool storedDefinitions, std::string identity,
@@ -419,7 +435,9 @@ class Document {
                         std::optional<SiteOrigin> site = std::nullopt,
                         CameraPathRecords cameraPaths = {}, Id nextCameraPathId = 1,
                         RenderPresetRecords renderPresets = {}, Id nextRenderPresetId = 1,
-                        bool componentDraft = false);
+                        bool componentDraft = false,
+                        std::optional<WallGraph> wallGraph = std::nullopt,
+                        Id nextWallNodeFloor = 1);
 
     std::string identity_;
     bool componentDraft_{};
@@ -434,6 +452,9 @@ class Document {
     ComponentDefinitions definitions_;
     ComponentInstances instances_;
     HostedPtr hosted_{std::make_shared<const HostedComponents>()};
+    std::optional<WallGraph> wallGraph_;
+    Id nextWallNodeId_{1};
+    Id wallNodeFloorForSave() const { return wallGraph_ ? nextWallNodeId_ : 0; }
     Id nextDefinitionId_{1};
     TagRecords tags_;
     Id nextTagId_{1};
@@ -473,6 +494,7 @@ class Document {
     std::uint64_t revision_{0};
     StatePtr session_{std::make_shared<State>()};
     StatePtr state_{std::make_shared<State>()}, savedState_{state_};
+    Id savedWallNodeFloor_{};
     struct History {
         Edit edit;
         StatePtr before, after;
@@ -493,7 +515,7 @@ class Document {
     void removeHistoryRefs(const Edit &edit) noexcept;
     std::string stateMismatch(const Document &other) const;
     ChangeReport applyEdit(Edit edit, std::uint64_t expectedRevision, bool fullValidation);
-    void update(Edit edit, bool forward);
+    void update(const Edit &edit, bool forward);
     // readSnapshotBytes() and bytesNotSharedWith(): a null base charges every record.
     size_t chargedBytes(const Document *base) const;
 };

@@ -27,6 +27,7 @@ Start with the [user guide](USER_GUIDE.md). The rest of this folder is grouped b
 | Document | What it covers |
 | --- | --- |
 | [Build plan](BUILD_PLAN.md) | Intended behavior, milestones M0 to M10 and their acceptance gates. |
+| [After 1.9.0: build plan](BUILD_PLAN.md#post-190-plan) and [PR sequence](PR_ROADMAP.md#post-190-roadmap) | Proposed 1.9.1–1.15 tracks: automation diagnostics, compact file agent, human layout, embedded assistant, desktop review and conditional architectural workflows. Start with [R120](PR_ROADMAP.md#r120). |
 | [Scope matrix](SCOPE.md) | Every scope row, from the native foundation to expanded parity work, with its acceptance criteria and exclusions. |
 | [UX design](UX_DESIGN.md) | The interface design, with the mockups in [`mockups/`](mockups/). |
 | [`decisions/`](decisions/) | Numbered architecture decision records (ADRs). Start with the [baseline](decisions/0001-baseline.md), the [native spikes](decisions/0002-native-spikes.md) and the [compatibility gaps](decisions/0003-compatibility-gaps.md). |

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.15.0 — unreleased
+
+- Draw joined straight walls and place windows and doors. Edit fixed offsets
+  and equal clear spacing in **Draw → Wall plan**.
+- Follow room areas, wall volumes and openings in Quantities and pinned
+  schedules. Review broken drawing references at their last resolved position.
+- Inspect and stage revisions with compact MCP, review desktop proposals and
+  grant file exports explicitly. See the [release notes](docs/RELEASE_NOTES.md).
+- Read schemas 1–37. Connected walls use 36 and driving rules use 37.
+  Keep an older copy before introducing either feature.
+
 ## 1.9.0 — 2026-11-10
 
 Tag `v1.9.0`; [GitHub release](https://github.com/zygote55/sketchyup/releases/tag/v1.9.0).

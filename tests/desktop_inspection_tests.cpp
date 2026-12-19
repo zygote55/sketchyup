@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QOpenGLContext>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWindow>
@@ -15,6 +16,7 @@
 #include <iostream>
 #include <numbers>
 using namespace sketchy;
+void testClearanceInput();
 void check(bool ok, const char *message) {
     if (!ok)
         throw std::runtime_error(message);
@@ -64,6 +66,7 @@ int main(int argc, char **argv) {
     auto &doc = window.document();
     auto &view = *window.viewport();
     try {
+        testClearanceInput();
         QFile schema("docs/api/inspection-desktop-v1.json");
         check(schema.open(QIODevice::ReadOnly) &&
                   QJsonDocument::fromJson(schema.readAll()).object() ==
@@ -78,6 +81,11 @@ int main(int argc, char **argv) {
                 selectedWindow = id;
         }
         check(room && selectedWindow, "Room fixture targets missing");
+        rejects("UNSUPPORTED_CAPABILITY", [&] {
+            window.inspect(request(doc, clearanceInspectionQuery,
+                                   {{"bodies", QJsonArray{QString::number(room),
+                                                          QString::number(selectedWindow)}}}));
+        });
         window.show();
         check(QTest::qWaitForWindowExposed(&window), "Native inspection window exposed");
         focus(view);
@@ -148,6 +156,52 @@ int main(int argc, char **argv) {
                   top["sha256"] != capture["sha256"],
               "Camera changes must produce new image and projection metadata without model edits");
         check(doc.isCurrentSnapshot(stamp), "View changes must leave document revision alone");
+        DesktopInspection compact(view);
+        const auto thumbnailArgs = [&] {
+            const auto state = compact.executeCompactView("view.describe", {}, false);
+            return QJsonObject{{"documentId", state["documentId"]},
+                               {"expectedRevision", state["revision"]},
+                               {"viewStamp", state["viewStamp"]}};
+        };
+        rejects("PERMISSION_DENIED", [&] {
+            compact.executeCompactView("view.thumbnail", thumbnailArgs(), false);
+        });
+        // A resize can leave Wayland temporarily unexposed. Wait for the new framebuffer
+        // before sampling the view stamp, which includes the window's exposure state.
+        const auto waitForResizedView = [&] {
+            QSignalSpy frames(&view, &QOpenGLWidget::frameSwapped);
+            view.update();
+            check(QTest::qWaitFor([&] {
+                      return !frames.isEmpty() && view.isVisible() &&
+                             window.windowHandle()->isExposed() && view.rendererReady();
+                  }),
+                  "Resized inspection viewport must present an exposed frame");
+        };
+        view.setFixedSize(96, 72);
+        waitForResizedView();
+        const auto small = compact.executeCompactView("view.thumbnail", thumbnailArgs(), true);
+        check(small["width"] == small["sourceWidth"] && small["height"] == small["sourceHeight"],
+              "Compact thumbnail never upscales a small physical framebuffer");
+        auto tinyArgs = thumbnailArgs();
+        tinyArgs["maxWidth"] = 1;
+        tinyArgs["maxHeight"] = 1;
+        const auto tiny = compact.executeCompactView("view.thumbnail", tinyArgs, true);
+        check(tiny["width"] == 1 && tiny["height"] == 1, "Minimum thumbnail size is one pixel");
+        view.setMinimumSize(0, 0);
+        view.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        waitForResizedView();
+
+        const auto privateEdit =
+            std::make_shared<const Document::PreparedEdit>(doc.prepareEdit([&](Document &draft) {
+                draft.move(selectedWindow, {.2, 0, 0});
+            }));
+        view.setAssistantPreview(privateEdit);
+        check(view.hasAssistantPreview(), "Private draft preview visible to the editor");
+        rejects("VIEW_UNAVAILABLE", [&] {
+            compact.executeCompactView("view.thumbnail", thumbnailArgs(), true);
+        });
+        view.setAssistantPreview({});
+        check(doc.isCurrentSnapshot(stamp), "Thumbnail never adopts an assistant preview");
         auto wrong = captureRequest;
         wrong["documentId"] = "wrong";
         rejects("WRONG_DOCUMENT", [&] { window.inspect(wrong); });

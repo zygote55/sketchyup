@@ -1,4 +1,6 @@
 #include "core/model.hpp"
+#include "core/locked_entity_error.hpp"
+#include "core/wall_rules.hpp"
 #include "core/appearance.hpp"
 #include "core/component_parameters.hpp"
 #include "core/component_regeneration.hpp"
@@ -33,6 +35,8 @@ Document Document::readSnapshot() const {
     result.definitions_ = definitions_;
     result.instances_ = instances_;
     result.hosted_ = hosted_;
+    result.wallGraph_ = wallGraph_;
+    result.nextWallNodeId_ = nextWallNodeId_;
     result.nextDefinitionId_ = nextDefinitionId_;
     result.tags_ = tags_;
     result.nextTagId_ = nextTagId_;
@@ -70,6 +74,7 @@ Document Document::readSnapshot() const {
     result.session_ = session_;
     result.state_ = state_;
     result.savedState_ = savedState_;
+    result.savedWallNodeFloor_ = savedWallNodeFloor_;
     return result;
 }
 namespace {
@@ -78,6 +83,111 @@ std::atomic<size_t> &incrementalValidations() {
     return count;
 }
 size_t bytes(const BodyPtr &body);
+size_t wallGraphBytes(const std::optional<WallGraph> &graph) {
+    if (!graph)
+        return 0;
+    size_t size = graph->nodes.size() * (sizeof(WallNode) + 64) +
+                  graph->walls.size() * (sizeof(Wall) + 64) +
+                  graph->openings.size() * (sizeof(WallOpening) + 64) +
+                  graph->rules.size() * (sizeof(WallRule) + 64);
+    for (const auto &[key, rule] : graph->rules)
+        if (const auto *spacing = std::get_if<WallEqualSpacing>(&rule))
+            size += spacing->members.size() * sizeof(Id);
+    for (const auto &[id, wall] : graph->walls)
+        for (const auto *roles : {&wall.roles.vertices, &wall.roles.edges, &wall.roles.faces})
+            for (const auto &[role, entity] : *roles)
+                size += sizeof(std::string) + role.size() + 64;
+    return size;
+}
+void validateWallNodeFloor(const WallGraph &graph) {
+    if (!graph.nextNodeId || (!graph.nodes.empty() &&
+                              (!graph.nodes.begin()->first ||
+                               graph.nodes.rbegin()->first >= graph.nextNodeId)))
+        throw std::runtime_error("Invalid wall node allocator");
+}
+void validateWallGraphLimits(const WallGraph &graph) {
+    if (graph.walls.size() > maxWallGraphWalls || graph.nodes.size() > maxWallGraphNodes ||
+        graph.openings.size() > maxWallGraphOpenings || graph.rules.size() > maxWallGraphRules)
+        throw std::runtime_error("LIMIT_EXCEEDED: wall graph record limit exceeded");
+    for (const auto &[key, rule] : graph.rules)
+        if (const auto *spacing = std::get_if<WallEqualSpacing>(&rule);
+            spacing && spacing->members.size() > maxWallRuleMembers)
+            throw std::runtime_error("LIMIT_EXCEEDED: wall rule member limit exceeded");
+    if (graph.walls.empty())
+        throw std::runtime_error("Wall graph requires at least one wall");
+    size_t remaining = maxWallGraphRoles;
+    for (const auto &[id, wall] : graph.walls)
+        for (const auto *roles : {&wall.roles.vertices, &wall.roles.edges, &wall.roles.faces}) {
+            if (roles->size() > maxWallGraphRolesPerTable || roles->size() > remaining)
+                throw std::runtime_error("LIMIT_EXCEEDED: wall graph topology role limit exceeded");
+            remaining -= roles->size();
+            for (const auto &[role, entity] : *roles)
+                if (role.empty() || role.size() > maxWallGraphRoleKeyBytes)
+                    throw std::runtime_error("Invalid wall topology role key length");
+        }
+}
+void validateWallGraphBindings(const Document &document) {
+    const auto &graph = *document.wallGraph();
+    for (const auto &[wall, record] : graph.walls) {
+        const auto body = document.bodies().find(wall);
+        if (body == document.bodies().end() || body->second->parent ||
+            body->second->kind != BodyKind::Geometry ||
+            document.instances().contains(wall))
+            throw std::runtime_error("Wall graph requires a root geometry body for each wall");
+    }
+    for (const auto &[root, opening] : graph.openings) {
+        const auto body = document.bodies().find(root);
+        if (body == document.bodies().end() || body->second->parent ||
+            !document.instances().contains(root) || !graph.walls.contains(opening.wall))
+            throw std::runtime_error("Wall opening requires a root instance and an existing wall");
+    }
+    validateWallGraph(document);
+}
+void protectWallGeometry(const WallGraph &graph, const Edit &edit) {
+    for (const auto &change : edit.changes) {
+        const auto &before = change.before;
+        const auto &after = change.after;
+        if (after && graph.walls.contains(after->parent) &&
+            (!before || before->parent != after->parent))
+            throw std::runtime_error("WALL_OWNED: wall bodies cannot acquire child entities");
+        if (graph.walls.contains(change.id) &&
+            (!before || !after || before->surface.vertices != after->surface.vertices ||
+             before->surface.faces != after->surface.faces ||
+             before->surface.wires != after->surface.wires ||
+             before->topology.edges != after->topology.edges ||
+             before->transform != after->transform ||
+             before->parent != after->parent || before->kind != after->kind ||
+             before->curves != after->curves || before->guides != after->guides ||
+             before->textSource != after->textSource || before->terrainTile != after->terrainTile))
+            throw std::runtime_error("WALL_OWNED: use a wall graph edit to change wall geometry");
+        if (graph.openings.contains(change.id) &&
+            (!before || !after || before->transform != after->transform ||
+             before->parent != after->parent || before->kind != after->kind))
+            throw std::runtime_error("WALL_OWNED: use a wall graph edit to move or remove an opening");
+    }
+    for (const auto &change : edit.instances)
+        if (graph.openings.contains(change.root) &&
+            (!change.before || !change.after || *change.before != *change.after))
+            throw std::runtime_error("WALL_OWNED: use a wall graph edit to change an opening binding");
+    for (Id id : hostedEditingContexts(edit))
+        if (graph.walls.contains(id) || graph.openings.contains(id))
+            throw std::runtime_error("WALL_OWNED: use a wall graph edit to change a wall attachment");
+}
+bool retainsWallFloorEdge(const Edit &edit, Id wall, Id edge) {
+    if (!edit.wallGraph)
+        return false;
+    const auto &[before, after] = *edit.wallGraph;
+    if (!before || !after || !before->walls.contains(wall) || !after->walls.contains(wall))
+        return false;
+    const auto &newEdges = after->walls.at(wall).roles.edges;
+    for (const auto &[role, oldEdge] : before->walls.at(wall).roles.edges)
+        if (oldEdge == edge && role.starts_with("floor/") &&
+            (role.ends_with("/left") || role.ends_with("/right"))) {
+            const auto found = newEdges.find(role);
+            return found != newEdges.end() && found->second == edge;
+        }
+    return false;
+}
 size_t componentBytes(const DefinitionPtr &definition) {
     if (!definition)
         return 0;
@@ -605,6 +715,8 @@ size_t Document::chargedBytes(const Document *base) const {
     size_t result = sizeof(Document) + identity_.size() + 256;
     if (!base || base->hosted_ != hosted_)
         result += hostedComponentBytes(hosted_);
+    // Snapshots each own their graph tables, even when their values agree.
+    result += wallGraphBytes(wallGraph_);
     result += recordBytes(bodies_, base ? &base->bodies_ : nullptr,
                           [](const auto &body) { return bytes(body); });
     result += recordBytes(definitions_, base ? &base->definitions_ : nullptr,
@@ -983,8 +1095,14 @@ void Document::erase(Id id) {
             }
     apply(std::move(edit), revision_);
 }
-void Document::update(Edit edit, bool forward) {
+void Document::update(const Edit &edit, bool forward) {
     // Allocate into a temporary map before replacing authoritative state.
+    std::optional<WallGraph> wallGraph;
+    if (edit.wallGraph) {
+        wallGraph = forward ? edit.wallGraph->second : edit.wallGraph->first;
+        if (wallGraph)
+            wallGraph->nextNodeId = nextWallNodeId_;
+    }
     auto next = bodies_;
     auto definitions = definitions_;
     auto instances = instances_;
@@ -1170,6 +1288,8 @@ void Document::update(Edit edit, bool forward) {
         solar_ = forward ? edit.solar->second : edit.solar->first;
     if (edit.site)
         site_ = forward ? edit.site->second : edit.site->first;
+    if (edit.wallGraph)
+        wallGraph_ = std::move(wallGraph);
 }
 ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullValidation) {
     auto boundedText = [](const std::string &text, size_t limit) {
@@ -1189,7 +1309,8 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
         !edit.displayPrecision && !edit.hosted && !edit.style && !edit.solar && !edit.site &&
         edit.scenes.empty() && edit.sections.empty() && !edit.activeSections &&
         edit.annotations.empty() && edit.drawingSheets.empty() && edit.drawingViews.empty() &&
-        edit.drawingItems.empty() && edit.cameraPaths.empty() && edit.renderPresets.empty())
+        edit.drawingItems.empty() && edit.cameraPaths.empty() && edit.renderPresets.empty() &&
+        !edit.wallGraph && edit.nextWallNodeFloor <= nextWallNodeId_)
         throw std::runtime_error("Empty edit");
     // Page editing never modifies the source model, and model edits never write
     // drawing sheets (ADR 0163). Floors may restate, but not raise, model allocators.
@@ -1213,8 +1334,32 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
          edit.nextAnnotationFloor > nextAnnotationId_ ||
          edit.nextComponentDriverFloor > nextComponentDriverId_ ||
          edit.nextCameraPathFloor > nextCameraPathId_ ||
-         edit.nextRenderPresetFloor > nextRenderPresetId_))
+         edit.nextRenderPresetFloor > nextRenderPresetId_ ||
+         edit.nextWallNodeFloor > nextWallNodeId_))
         throw std::runtime_error("Drawing sheet edits cannot change model records");
+    Id nextWallNode = std::max(nextWallNodeId_, edit.nextWallNodeFloor);
+    if (edit.wallGraph) {
+        auto &[before, after] = *edit.wallGraph;
+        if (before != wallGraph_)
+            throw std::runtime_error("Invalid or stale wall graph change");
+        if (after) {
+            if (componentDraft_)
+                throw std::runtime_error("Walls require a document root");
+            validateWallGraphLimits(*after);
+            validateWallNodeFloor(*after);
+            if (after->nextNodeId < nextWallNodeId_)
+                throw std::runtime_error("Wall node allocator cannot move backward");
+            for (const auto &[id, node] : after->nodes)
+                if (id < nextWallNodeId_ && (!before || !before->nodes.contains(id)))
+                    throw std::runtime_error("Retired wall node ID cannot be reused");
+            nextWallNode = std::max(nextWallNode, after->nextNodeId);
+            after->nextNodeId = nextWallNode;
+        }
+        if (before == after)
+            throw std::runtime_error("Empty wall graph change");
+    } else if (wallGraph_ && nextWallNode != nextWallNodeId_) {
+        throw std::runtime_error("Wall node allocator change requires a wall graph edit");
+    }
     if (edit.solar) {
         edit.solar->first.validate();
         edit.solar->second.validate();
@@ -1257,6 +1402,13 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
     auto hosted = edit.hosted ? freezeHostedComponents(edit.hosted->after) : hosted_;
     if (edit.hosted)
         edit.hosted->after = hosted;
+    if (wallGraph_ && !edit.wallGraph)
+        protectWallGeometry(*wallGraph_, edit);
+    const auto &wallGraph = edit.wallGraph ? edit.wallGraph->second : wallGraph_;
+    // Graph projections and openings are checked as a whole on graph edits and on changes to
+    // their component bindings. Ordinary appearance and graph-free edits can stay incremental.
+    const bool checkWalls = wallGraph && (fullValidation || edit.wallGraph ||
+                                          !edit.definitions.empty() || !edit.instances.empty());
     auto scenes = scenes_;
     auto sections = sections_;
     auto annotations = annotations_;
@@ -1499,7 +1651,8 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
     std::set<Id> changedRoots;
     std::vector<Id> movedRoots;
     const bool incremental = [&] {
-        if (fullValidation || !edit.definitions.empty() || !edit.tags.empty() ||
+        if (fullValidation || edit.wallGraph || checkWalls || !edit.definitions.empty() ||
+            !edit.tags.empty() ||
             !edit.materials.empty() || !edit.assets.empty() || !edit.scenes.empty() ||
             !edit.sections.empty() || !activeSections.empty() || !annotations.empty() ||
             !edit.cameraPaths.empty() || !edit.renderPresets.empty() ||
@@ -1710,9 +1863,17 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
             for (const auto &[id, edge] : frozen->topology.edges) {
                 if (c.before && c.before->topology.edges.contains(id)) {
                     const auto &previous = c.before->topology.edges.at(id);
-                    if (edge.a != previous.a || edge.b != previous.b)
-                        throw std::runtime_error(
-                            "An edge ID cannot be reassigned to unrelated endpoints");
+                    if (edge.a != previous.a || edge.b != previous.b) {
+                        // A floor span retains the ID of its semantic role when a door changes
+                        // the far end. The complete graph projection is validated before commit.
+                        if (!retainsWallFloorEdge(edit, c.id, id))
+                            throw std::runtime_error(
+                                "An edge ID cannot be reassigned to unrelated endpoints");
+                        auto &descendants = c.edgeDescendants[id];
+                        if (std::find(descendants.begin(), descendants.end(), id) ==
+                            descendants.end())
+                            descendants.push_back(id);
+                    }
                 } else if (id < edgeFloor)
                     throw std::runtime_error("Retired edge ID cannot be reused");
             }
@@ -1901,6 +2062,8 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
         resolveDrawingAnchorEdit(*this, candidate, report, edit, drawingItems);
     }
     edit.drawingAnchorsResolved = true;
+    if (edit.wallGraph || !edit.drawingItems.empty())
+        validateStoredDrawingAnchors(drawingItems, wallGraph ? &*wallGraph : nullptr);
     for (const auto &[source, targets] : edit.transfers)
         edit.bytes += 96 + targets.size() * sizeof(Id);
     for (const auto &change : edit.annotations)
@@ -1949,6 +2112,8 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
                       hostedComponentBytes(edit.hosted->after);
     if (edit.site)
         edit.bytes += 2 * (sizeof(SiteOrigin) + siteCrsBytes + siteSourceBytes + 64);
+    if (edit.wallGraph)
+        edit.bytes += wallGraphBytes(edit.wallGraph->first) + wallGraphBytes(edit.wallGraph->second);
     if (edit.bytes > historyLimit)
         throw std::runtime_error("Edit exceeds the " + std::to_string(historyLimit / (1024 * 1024)) +
                                  " MiB history budget");
@@ -2019,6 +2184,22 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
         validateComponentInstanceEdits(definitions, instances, updated, *this, *variants);
         validateHostedComponents(*hosted, updated, definitions, instances);
     }
+    if (checkWalls) {
+        Document wallCandidate(displayUnits_, displayPrecision_);
+        wallCandidate.bodies_ = updated;
+        wallCandidate.definitions_ = definitions;
+        wallCandidate.instances_ = instances;
+        wallCandidate.hosted_ = hosted;
+        wallCandidate.variants_ = variants;
+        wallCandidate.wallGraph_ = wallGraph;
+        wallCandidate.nextWallNodeId_ = nextWallNode;
+        wallCandidate.nextId_ = next;
+        validateWallGraphBindings(wallCandidate);
+    }
+    if (edit.wallGraph && wallGraph_)
+        for (const auto &[id, wall] : wallGraph_->walls)
+            if ((!wallGraph || !wallGraph->walls.contains(id)) && updated.contains(id))
+                throw std::runtime_error("A removed wall must also remove its projected body");
     // The full scheme recounts the complete candidate; the incremental one adds
     // only its inserted bindings to the running counts.
     auto placementCounts = incremental ? placementCounts_ : countPlacements(instances);
@@ -2045,19 +2226,49 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
         }
         if (!stateOnly && (lockedIn(bodies_, change.id) ||
                            (change.after && lockedIn(bodies_, change.after->parent))))
-            throw std::runtime_error("Cannot edit a locked entity or its contents");
+            throw LockedEntityError("Cannot edit a locked entity or its contents");
     }
     for (auto id : hostedEditingContexts(edit))
         if (lockedIn(bodies_, id))
-            throw std::runtime_error("Cannot change attachments of a locked component or host");
+            throw LockedEntityError("Cannot change attachments of a locked component or host");
+    if (edit.wallGraph) {
+        const auto &[before, after] = *edit.wallGraph;
+        validateWallRuleLocks(*this, before, after);
+        if (before && after)
+            for (const auto &[id, wall] : before->walls) {
+                if (!lockedIn(bodies_, id))
+                    continue;
+                const auto newWall = after->walls.find(id);
+                const auto sameNode = [&](Id node) {
+                    return after->nodes.contains(node) &&
+                           after->nodes.at(node) == before->nodes.at(node);
+                };
+                if (newWall == after->walls.end() || newWall->second != wall ||
+                    before->elevation != after->elevation || before->height != after->height ||
+                    !sameNode(wall.start) || !sameNode(wall.end))
+                    throw LockedEntityError("Cannot change a locked wall");
+            }
+        const auto checkOpeningLocks = [&](const WallGraph &graph,
+                                           const std::optional<WallGraph> &other) {
+            for (const auto &[root, opening] : graph.openings)
+                if ((!other || !other->openings.contains(root) ||
+                     other->openings.at(root) != opening) &&
+                    (lockedIn(bodies_, root) || lockedIn(bodies_, opening.wall)))
+                    throw LockedEntityError("Cannot change an opening on a locked component or host");
+        };
+        if (before)
+            checkOpeningLocks(*before, after);
+        if (after)
+            checkOpeningLocks(*after, before);
+    }
     for (const auto &change : edit.instances)
         if (lockedIn(bodies_, change.root))
-            throw std::runtime_error("Cannot change a locked component instance binding");
+            throw LockedEntityError("Cannot change a locked component instance binding");
     for (const auto &change : edit.definitions)
         if (change.before && change.after && change.before->glue != change.after->glue)
             for (const auto &[root, instance] : instances_)
                 if (instance->definition == change.id && lockedIn(bodies_, root))
-                    throw std::runtime_error("Cannot change glue behavior of a locked component");
+                    throw LockedEntityError("Cannot change glue behavior of a locked component");
     // Even an unchanged locked child cannot be moved, reparented or deleted
     // indirectly by an ancestor edit. Compare ancestry, not just world points.
     auto restructuresLocked = [&](const auto &after, Id id) {
@@ -2067,7 +2278,7 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
                 after.at(ancestor)->parent != before.parent ||
                 after.at(ancestor)->transform != before.transform ||
                 after.at(ancestor)->kind != before.kind)
-                throw std::runtime_error("Cannot restructure a locked descendant");
+                throw LockedEntityError("Cannot restructure a locked descendant");
         }
     };
     if (fullValidation) {
@@ -2245,6 +2456,10 @@ ChangeReport Document::applyEdit(Edit edit, std::uint64_t expected, bool fullVal
         solar_ = h.edit.solar->second;
     if (h.edit.site)
         site_ = h.edit.site->second;
+    // The undo entry owns its own before and after records.
+    if (h.edit.wallGraph)
+        wallGraph_ = std::move(h.edit.wallGraph->second);
+    nextWallNodeId_ = nextWallNode;
     state_ = h.after;
     ++revision_;
     while ((historyBytes_ > historyLimit || terrainHistoryBytes_ > terrainHistoryLimit ||
@@ -2417,6 +2632,8 @@ ChangeReport Document::amendLast(const AmendStamp &stamp,
     const auto baselineSolar = staged.solar_;
     const auto baselineSite = staged.site_;
     const auto baselineHosted = staged.hosted_;
+    const auto baselineWallGraph = staged.wallGraph_;
+    const auto baselineWallNodeId = staged.nextWallNodeId_;
     // Rewind only the private candidate. A replacement publishes one revision,
     // and retains the pre-operation history entry and monotonic allocator floors.
     staged.revision_ = revision_;
@@ -2440,6 +2657,9 @@ ChangeReport Document::amendLast(const AmendStamp &stamp,
         throw std::runtime_error("Replacement cannot change sun study outside its scope");
     if (!undo_.back().edit.site && staged.site_ != baselineSite)
         throw std::runtime_error("Replacement cannot change the site origin outside its scope");
+    if (!undo_.back().edit.wallGraph &&
+        (staged.wallGraph_ != baselineWallGraph || staged.nextWallNodeId_ != baselineWallNodeId))
+        throw std::runtime_error("Replacement cannot change the wall graph outside its scope");
     if (!undo_.back().edit.style && staged.style_ != baselineStyle)
         throw std::runtime_error("Replacement cannot change model style outside its scope");
     if (!undo_.back().edit.activeSections && staged.activeSections_ != baselineActiveSections)
@@ -2694,12 +2914,14 @@ Document::SaveStamp Document::saveStamp() const {
     SaveStamp stamp;
     stamp.session = session_;
     stamp.state = state_;
+    stamp.wallNodeFloor = wallNodeFloorForSave();
     return stamp;
 }
 bool Document::markSaved(const SaveStamp &stamp) {
     if (!owns(stamp))
         return false;
     savedState_ = stamp.state;
+    savedWallNodeFloor_ = stamp.wallNodeFloor;
     return true;
 }
 void Document::restore(std::string identity, Id next, std::map<Id, BodyPtr> bodies,
@@ -2716,7 +2938,8 @@ void Document::restore(std::string identity, Id next, std::map<Id, BodyPtr> bodi
                        Id nextDrawingItemId, Id nextComponentDriverId,
                        std::optional<SiteOrigin> site, CameraPathRecords cameraPaths,
                        Id nextCameraPathId, RenderPresetRecords renderPresets,
-                       Id nextRenderPresetId, bool componentDraft) {
+                       Id nextRenderPresetId, bool componentDraft,
+                       std::optional<WallGraph> wallGraph, Id nextWallNodeFloor) {
     restoreRecords(false, false, std::move(identity), next, std::move(bodies), revision,
                    std::move(definitions), std::move(instances), nextDefinitionId, std::move(tags),
                    nextTagId, std::move(materials), nextMaterialId, std::move(assets), nextAssetId,
@@ -2726,7 +2949,8 @@ void Document::restore(std::string identity, Id next, std::map<Id, BodyPtr> bodi
                    std::move(drawingSheets), nextDrawingSheetId, std::move(drawingViews),
                    nextDrawingViewId, std::move(drawingItems), nextDrawingItemId,
                    nextComponentDriverId, std::move(site), std::move(cameraPaths), nextCameraPathId,
-                   std::move(renderPresets), nextRenderPresetId, componentDraft);
+                   std::move(renderPresets), nextRenderPresetId, componentDraft,
+                   std::move(wallGraph), nextWallNodeFloor);
 }
 void Document::restoreRecords(
     bool decoderOwnsBodies, bool storedDefinitions, std::string identity, Id next,
@@ -2740,12 +2964,22 @@ void Document::restoreRecords(
     Id nextDrawingViewId, DrawingItemRecords drawingItems, Id nextDrawingItemId,
     Id nextComponentDriverId, std::optional<SiteOrigin> site, CameraPathRecords cameraPaths,
     Id nextCameraPathId, RenderPresetRecords renderPresets, Id nextRenderPresetId,
-    bool componentDraft) {
+    bool componentDraft, std::optional<WallGraph> wallGraph, Id nextWallNodeFloor) {
     requireDisplayPrecision(units, displayPrecision);
     style.validate();
     solar.validate();
     if (site)
         validateSiteOrigin(*site);
+    if (!nextWallNodeFloor)
+        throw std::runtime_error("Invalid wall node allocator");
+    if (wallGraph) {
+        if (componentDraft)
+            throw std::runtime_error("A component draft cannot own a wall graph");
+        validateWallGraphLimits(*wallGraph);
+        validateWallNodeFloor(*wallGraph);
+        nextWallNodeFloor = std::max(nextWallNodeFloor, wallGraph->nextNodeId);
+        wallGraph->nextNodeId = nextWallNodeFloor;
+    }
     if (identity.size() != 32 ||
         !std::all_of(identity.begin(), identity.end(),
                      [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) ||
@@ -2785,6 +3019,7 @@ void Document::restoreRecords(
     // Views whose scene is missing stay valid: they are diagnosed broken links.
     validateDrawingSheetRecords(drawingSheets, nextDrawingSheetId, drawingViews,
                                 nextDrawingViewId, drawingItems, nextDrawingItemId);
+    validateStoredDrawingAnchors(drawingItems, wallGraph ? &*wallGraph : nullptr);
     {
         Document candidate;
         candidate.bodies_ = bodies;
@@ -2838,6 +3073,18 @@ void Document::restoreRecords(
     }
     hosted = freezeHostedComponents(hosted);
     validateHostedComponents(*hosted, bodies, definitions, instances);
+    if (wallGraph) {
+        Document wallCandidate(units, displayPrecision);
+        wallCandidate.bodies_ = bodies;
+        wallCandidate.definitions_ = definitions;
+        wallCandidate.instances_ = instances;
+        wallCandidate.hosted_ = hosted;
+        wallCandidate.variants_ = variants;
+        wallCandidate.wallGraph_ = wallGraph;
+        wallCandidate.nextWallNodeId_ = nextWallNodeFloor;
+        wallCandidate.nextId_ = next;
+        validateWallGraphBindings(wallCandidate);
+    }
     DocumentTotals totals;
     std::set<Id> locked;
     for (const auto &[id, b] : bodies) {
@@ -2882,6 +3129,8 @@ void Document::restoreRecords(
     instances_ = std::move(instances);
     variants_ = std::move(variants);
     hosted_ = std::move(hosted);
+    wallGraph_ = std::move(wallGraph);
+    nextWallNodeId_ = nextWallNodeFloor;
     definitionFloors_ = std::move(definitionFloors);
     nextDefinitionId_ = nextDefinitionId;
     tags_ = std::move(tags);
@@ -2923,7 +3172,7 @@ void Document::restoreRecords(
     revision_ = revision;
     session_ = std::move(session);
     state_ = std::move(fresh);
-    savedState_ = state_;
+    markSaved();
 }
 namespace {
 std::atomic<bool> &validationOracle() {
@@ -3024,6 +3273,8 @@ void Document::verifyIncrementalState() const {
         failure += " detached floor index";
     if (refs != historyRefs_)
         failure += " history index";
+    if (!nextWallNodeId_ || (wallGraph_ && wallGraph_->nextNodeId != nextWallNodeId_))
+        failure += " wall node allocator";
     if (!sameComponentVariants(*computeComponentVariants(definitions_, instances_),
                                componentVariants()))
         failure += " component variants";
@@ -3088,6 +3339,9 @@ std::string Document::stateMismatch(const Document &other) const {
           "incremental indexes");
     check(readSnapshotBytes() == other.readSnapshotBytes(), "retained bytes");
     check(site_ == other.site_, "site origin");
+    check(wallGraph_ == other.wallGraph_ && nextWallNodeId_ == other.nextWallNodeId_ &&
+              savedWallNodeFloor_ == other.savedWallNodeFloor_,
+          "wall graph and allocator");
     return failure;
 }
 ChangeReport Document::apply(Edit edit, std::uint64_t expected) {

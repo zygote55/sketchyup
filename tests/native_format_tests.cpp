@@ -4,6 +4,7 @@
 #include "io/native_format.hpp"
 #include "core/terrain_records.hpp"
 #include "sketchyup/version.hpp"
+#include "core/wall_commands.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -330,6 +331,14 @@ int main(int argc, char **argv) {
                                                   {"nextRenderPresetId", "1"}};
             if (version == 1)
                 tree.remove("revision");
+            if (version == nativeWallGraphDocumentVersion) {
+                Document graph;
+                createWall(graph, WallPointNode{0, 0}, WallPointNode{4, 0}, .2);
+                tree = QJsonDocument::fromJson(encodeDocument(graph)).object();
+            } else if (version == nativeWallRulesDocumentVersion) {
+                const auto plan = loadDocument(QString(SOURCE_DIR) + "/examples/architecture-plan.sketchyup");
+                tree = QJsonDocument::fromJson(encodeDocument(plan)).object();
+            }
             const auto source = files.filePath(QString("raw-v%1.json").arg(version));
             const auto destination = source + ".sketchyup";
             const auto original = QJsonDocument(tree).toJson();

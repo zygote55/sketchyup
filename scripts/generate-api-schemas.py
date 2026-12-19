@@ -67,6 +67,8 @@ ARTIFACTS = [
 def generate(binaries):
     cache, artifacts = {}, {}
     for name, binary, option, key, layout in ARTIFACTS:
+        if binary not in binaries:
+            continue
         if (binary, option) not in cache:
             cache[binary, option] = discover(binaries[binary], option)
         value = cache[binary, option]
@@ -79,11 +81,16 @@ def generate(binaries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', type=Path, required=True, help='built sketchyup-cli')
-    parser.add_argument('--app', type=Path, required=True, help='built sketchyup desktop binary')
+    desktop = parser.add_mutually_exclusive_group(required=True)
+    desktop.add_argument('--app', type=Path, help='built sketchyup desktop binary')
+    desktop.add_argument('--cli-only', action='store_true', help='generate only CLI artifacts')
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    artifacts = generate({'cli': args.cli.resolve(), 'app': args.app.resolve()})
+    binaries = {'cli': args.cli.resolve()}
+    if args.app:
+        binaries['app'] = args.app.resolve()
+    artifacts = generate(binaries)
     drift = []
     for relative, content in artifacts.items():
         path = args.root / relative

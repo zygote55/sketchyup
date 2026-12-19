@@ -352,7 +352,7 @@ struct Builder {
                 if (l->target.kind == DrawingLabelTargetKind::Paper)
                     tip = qpoint(l->target.pointMm);
                 else if (broken)
-                    tip = qpoint(l->target.lastMm);
+                    tip = qpoint(evaluation.anchors[0].paper.value_or(l->target.lastMm));
                 else if (evaluation.tipMm)
                     tip = qpoint(*evaluation.tipMm);
                 const auto box = words.textBoxMm;
@@ -376,7 +376,13 @@ struct Builder {
             QPointF textAt;
             if (broken || !evaluation.lineMm || !evaluation.measuredMm || !evaluation.textMm) {
                 // ADR 0081 cross markers where the anchors were last drawn.
-                const auto a = qpoint(d->lastMm[0]), b = qpoint(d->lastMm[1]);
+                auto positions = d->lastMm;
+                if (std::ranges::any_of(d->anchors, [](const auto &anchor) {
+                        return anchor.state != AnchorState::Resolved;
+                    }))
+                    for (size_t i = 0; i < positions.size(); ++i)
+                        positions[i] = evaluation.anchors[i].paper.value_or(positions[i]);
+                const auto a = qpoint(positions[0]), b = qpoint(positions[1]);
                 cross(lines, a);
                 cross(lines, b);
                 textAt = (a + b) / 2;

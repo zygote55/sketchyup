@@ -1,5 +1,6 @@
 #pragma once
 #include "app/assistant_panel.hpp"
+#include "app/native_mcp.hpp"
 #include "app/organization_panel.hpp"
 #include "app/recovery_controller.hpp"
 #include "app/ifc_availability.hpp"
@@ -18,6 +19,7 @@
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
+#include <QTemporaryDir>
 #include <array>
 #include <functional>
 #include <memory>
@@ -38,6 +40,7 @@ namespace sketchy {
 class ComponentParametersSection;
 class ComponentDefinitionSection;
 class ComponentDriversSection;
+class ClearanceDialog;
 class DesktopInspection;
 class RenderPanel;
 class PresentationsDialog;
@@ -171,7 +174,7 @@ class Window : public QMainWindow {
     void resizeEvent(QResizeEvent *) override;
 
   private:
-    bool closePending_{};
+    bool closePending_{}, replacingDocument_{};
     bool fileOperation_{};
     Document doc_;
     Viewport *viewport_{};
@@ -321,7 +324,20 @@ class Window : public QMainWindow {
     void stripClicked(PanelKey key);
     bool overlayFilter(QObject *object, QEvent *event);
     void toggleAssistant();
+    void showAssistantReview();
     void assistantFence(bool uncertain);
+    QAction *mcpConnectionAction_{};
+    QPushButton *mcpStatus_{};
+    QPushButton *proposalStatus_{};
+    QPointer<QDialog> mcpDialog_;
+    std::optional<Document::SaveStamp> mcpScope_;
+    // Destroy the service and its clients before removing its private directory.
+    std::unique_ptr<QTemporaryDir> mcpDirectory_;
+    std::unique_ptr<NativeMcpService> mcpService_;
+    bool mcpThumbnails_{}, mcpPropose_{};
+    void showMcpConnection();
+    void syncMcpConnection();
+    void stopMcpConnection();
     std::unique_ptr<DesktopInspection> inspection_;
     QTreeWidget *outliner_{};
     OrganizationPanel *organization_{};
@@ -354,11 +370,18 @@ class Window : public QMainWindow {
     void applyShortcuts(const class ShortcutBindings &bindings);
     void shortcutSettings();
     void sync();
+    void wallPlanDialog();
+    QString wallPlanBlocker() const;
     void addHostedActions(QMenu *menu);
     void hostedGlueDialog();
     void hostedOptionsDialog();
     void syncHostedActions();
     void addComponentActions(QMenu *menu);
+    void showClearance();
+    void syncClearance();
+    QPointer<ClearanceDialog> clearance_;
+    void addPlacementLayoutActions(QMenu *menu);
+    void placementLayoutDialog(bool distribute);
     void componentDialog(const QString &operation);
     void syncComponentActions();
     void measurementError(bool invalid);
@@ -366,6 +389,8 @@ class Window : public QMainWindow {
     int themeMode_{0}; // System, light, dark.
     void run(const std::function<void()> &action, bool viewOnly = false);
     bool save(bool saveAs = false);
+    void buildDemoModel();
+    bool retireModelProposals();
     bool canReplace();
     void palette();
     void focusRegion(bool previous = false);
