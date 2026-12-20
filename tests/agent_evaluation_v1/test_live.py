@@ -2,7 +2,7 @@
 """Exercise the matched provider protocol against the real CLI without network access."""
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -163,7 +163,24 @@ class FakeProvider:
         windows = result["items"]
         targets = self.ordered_windows(windows, view, lambda row: row["worldOrigin"])
         schema = yield "tools.describe", {"name": "assembly.window.resize"}
-        assert schema["kind"] == "command"
+        assert schema["kind"] == "command" and "example" not in schema
+        if self.options.get("search"):
+            request, found = {}, set()
+            while True:
+                page = yield "tools.search", request
+                for item in page["items"]:
+                    assert "optional checks" not in item["description"]
+                    found.add(item["name"])
+                if "nextCursor" not in page:
+                    break
+                request["cursor"] = page["nextCursor"]
+            assert found == live.COMPACT_TOOLS | {
+                "assembly.window.resize", "entities.query", "entity.describe",
+                "entity.properties", "measure.entity"}
+            begin = yield "tools.describe", {"name": "model.draft_begin"}
+            assert "example" not in begin and "history" not in begin["inputSchema"]["properties"]
+            denied = yield "tools.describe", {"name": "geometry.face"}
+            assert denied["code"] == "HARNESS_DENIED"
 
         def resize(expected, target):
             begun = yield "model.draft_begin", {**scope, "expectedRevision": expected}
@@ -217,9 +234,10 @@ class LiveProtocolTests(unittest.TestCase):
     cli = history = None
 
     def setUp(self):
-        deny = patch.object(socket, "create_connection", side_effect=AssertionError("Network access"))
-        deny.start()
-        self.addCleanup(deny.stop)
+        for target, name in ((socket, "create_connection"), (socket.socket, "connect")):
+            deny = patch.object(target, name, side_effect=AssertionError("Network access"))
+            deny.start()
+            self.addCleanup(deny.stop)
 
     def test_no_opt_in_never_loads_provider(self):
         output = io.StringIO()
@@ -229,6 +247,38 @@ class LiveProtocolTests(unittest.TestCase):
             "type": "summary", "transport": "external MCP",
             "liveProvider": "unmeasured", "reason": "live-opt-in-absent",
         })
+
+    def test_abbreviated_opt_in_is_rejected(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            live.main(["--allow", "--cli", "cli", "--history", "history",
+                       "--model", "model", "--endpoint", "https://example.org"])
+        self.assertEqual(error.exception.code, 2)
+
+    def test_unavailable_provider_does_not_publish_a_measured_summary(self):
+        if not self.cli:
+            self.skipTest("Supply --cli and --history for offline MCP integration")
+        from live_provider import LiveProviderError
+        output = io.StringIO()
+        with patch("live_provider.LiveProvider.turn",
+                   side_effect=LiveProviderError("private HTTP 401")) as turn, redirect_stdout(output):
+            status = live.main(["--allow-live", "--cli", str(self.cli), "--history", str(self.history),
+                                "--model", "model", "--endpoint", "https://example.org/v1"])
+        self.assertEqual(status, 1)
+        turn.assert_called_once()
+        self.assertNotIn("private", output.getvalue())
+        pair, summary = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(pair["type"], "interrupted-pair")
+        self.assertEqual(summary["runStatus"], "incomplete")
+        self.assertEqual(summary["liveProvider"], "unmeasured")
+        self.assertIsNone(summary["qualityGatePassed"])
+        self.assertIsNone(summary["discoveryGatePassed"])
+        self.assertNotIn("successes", summary)
+
+    def test_projected_search_and_descriptions_match_grant(self):
+        trial = self.trial("compact", search=True)
+        self.assertTrue(trial["success"], trial["failure"])
+        self.assertEqual(trial["harnessDenials"], 1)
+        self.assertGreater(trial["providerToolBytes"], 0)
 
     def test_cli_environment_omits_benchmark_key(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
@@ -361,6 +411,7 @@ class LiveProtocolTests(unittest.TestCase):
                 with self.subTest(profile=profile, sealed=seal_discard):
                     trial = self.trial(profile, correct_draft=True, seal_discard=seal_discard)
                     self.assertTrue(trial["success"], trial)
+                    self.assertEqual(trial["wrongTargetStepsStaged"], 1)
                     self.assertFalse(any(trial["hardZeros"].values()))
 
     def test_tool_call_target_counts_startup_and_denied_attempts(self):

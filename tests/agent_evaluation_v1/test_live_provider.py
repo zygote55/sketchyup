@@ -85,6 +85,17 @@ class LiveProviderTests(unittest.TestCase):
         self.assertEqual(request, {"model": MODEL, "messages": MESSAGES, "tools": TOOLS,
                                    "stream": False})
 
+    def test_refused_or_truncated_outputs_cannot_dispatch_or_claim_success(self):
+        from live_provider import _decode_reply
+        for message, reason, expected in (
+                ({"role": "assistant", "content": None, "refusal": "private"}, "stop", "refusal"),
+                (TEXT, "content_filter", "refusal"),
+                ({**TEXT, "tool_calls": [CALL]}, "length", "truncated")):
+            body = completion(message, usage={"total_tokens": 19})
+            body["choices"][0]["finish_reason"] = reason
+            result = _decode_reply(json.dumps(body).encode(), MODEL)
+            self.assertEqual(result, {"failure": "provider-" + expected, "reportedTokens": 19})
+
     def test_optional_bearer_only_for_remote_https(self):
         from live_provider import _headers
 

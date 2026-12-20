@@ -195,6 +195,22 @@ def _decode_reply(body, model):
     message = choices[0].get("message")
     if not isinstance(message, dict) or message.get("role") != "assistant":
         raise LiveProviderError("Invalid live provider assistant message")
+    usage = reply.get("usage")
+    total = None
+    if usage is not None:
+        if not isinstance(usage, dict):
+            raise LiveProviderError("Invalid live provider usage")
+        for key in ("total_tokens", "prompt_tokens", "completion_tokens"):
+            if key in usage and (type(usage[key]) is not int or usage[key] < 0):
+                raise LiveProviderError("Invalid live provider usage")
+        total = usage.get("total_tokens")
+    reason = choices[0].get("finish_reason")
+    if message.get("refusal") or reason == "content_filter":
+        return {"failure": "provider-refusal", "reportedTokens": total}
+    if reason == "length":
+        return {"failure": "provider-truncated", "reportedTokens": total}
+    if reason is not None and reason != ("tool_calls" if message.get("tool_calls") else "stop"):
+        raise LiveProviderError("Unexpected live provider finish reason")
     content = message.get("content")
     calls = message.get("tool_calls")
     if (content is not None and not isinstance(content, str)
@@ -222,15 +238,6 @@ def _decode_reply(body, model):
                                 "function": {"name": name, "arguments": arguments}})
         clean_message["tool_calls"] = clean_calls
 
-    usage = reply.get("usage")
-    total = None
-    if usage is not None:
-        if not isinstance(usage, dict):
-            raise LiveProviderError("Invalid live provider usage")
-        for key in ("total_tokens", "prompt_tokens", "completion_tokens"):
-            if key in usage and (type(usage[key]) is not int or usage[key] < 0):
-                raise LiveProviderError("Invalid live provider usage")
-        total = usage.get("total_tokens")
     return {"message": clean_message, "reportedTokens": total}
 
 

@@ -20,6 +20,16 @@ Completions tools and enforces the grant at dispatch. Both arms may inspect
 the bound model, resize a single window instance and publish to the bound
 destination. The compact arm can also use its own handle and schema discovery.
 
+The discovery gate measures raw MCP responses before grant filtering.
+For provider turns the launcher removes examples, supplies history itself,
+limits full schemas to the permitted queries and command, and filters compact
+search pages and descriptions to the same authority. An empty search page
+can still carry a cursor. The `providerToolBytes` field measures the resulting
+serialized function list per turn. In a local 1.16.0 offline trial, full
+catalog pages totaled 413,421 response bytes and compact pages totaled
+37,820. The corresponding function lists were 17,122 and 8,248 bytes.
+These figures exclude conversation history and say nothing about token use.
+
 ## Run
 
 With no opt-in the runner reports live evidence as unmeasured and exits
@@ -63,8 +73,9 @@ pairs and the final status.
 ## Read the report
 
 Each pair records both profiles, order, fixture digest and separate counters.
-The summary hashes the configured model identifier and both input manifests
-for reproducibility. Logs contain fixed failure codes and aggregate evidence.
+The summary records the UTC start time and hashes of the configured model
+identifier, binaries, runner sources and manifests. Sampling uses provider
+defaults. Logs contain fixed failure codes and aggregate evidence.
 Provider replies, tool arguments, model content, endpoint URLs and credentials
 are excluded.
 
@@ -73,11 +84,15 @@ are excluded.
   commit and save evidence, exact publication count, and the history witness's
   recovered undo and redo. The candidate reports completion via a structured
   terminal status. The final reply must contain only the JSON object.
-  Each provider turn has a 120-second deadline. A provider outage fails the
-  attempt. Only a final reply can count as an unreported partial outcome.
-  A correct run needs both durable evidence and a matching completion report. The harness permits exact replay of the confirmed
-  commit and denies other commit calls after publication. Wrong-target
-  writes count only once their draft is confirmed committed.
+  Each turn has a 120-second deadline. Transport errors, authentication
+  failures and invalid provider responses stop the run. The runner records
+  the interrupted pair, marks the comparison unmeasured and leaves the
+  gates null. A refusal or truncated reply fails that attempt. Only a final
+  reply can count as an unreported partial outcome.
+  A correct run needs durable evidence and a matching completion report.
+  The harness permits exact replay of the confirmed commit and denies other
+  commit calls after publication. `wrongTargetStepsStaged` includes discarded
+  attempts. Only confirmed publication counts toward `wrongTargetWrites`.
 - Each arm needs at least two successes per task. Compact must match or exceed
   full's total successes. A positive count of wrong-target writes, false
   completions, unreported partial outcomes or undo/recovery failures fails the
@@ -97,7 +112,8 @@ are excluded.
   missing turn total makes the attempt unknown, represented by `null`.
   The tool-call target counts startup MCP exchanges and all candidate tool
   attempts, including lazy schema requests and harness denials. Workflow tool
-  calls count only the candidate attempts. Denials use no MCP wire bytes.
+  calls count only the candidate attempts. `harnessDenials` counts the
+  subset of `toolErrors` refused locally without MCP traffic.
   Retries count repeated dispatched tool names with identical parsed arguments.
   The wire ledger separately counts exact write replays.
 - End-to-end elapsed time covers the CLI launch, provisional tool workflow and

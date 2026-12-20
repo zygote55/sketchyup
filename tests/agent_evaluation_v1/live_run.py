@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from functools import partial
 import json
 import math
@@ -166,6 +167,9 @@ class Evidence:
     final: str | None = None
     attempts: int = 0
     tool_errors: int = 0
+    denials: int = 0
+    wrong_staged: int | None = 0
+    provider_tool_bytes: int | None = None
     retries: int = 0
     turns: int = 0
     tokens: list = field(default_factory=list)
@@ -205,6 +209,8 @@ class LiveSession:
         self.names = {alias(name): name for name in self.allowed}
         require(len(self.names) == len(self.allowed), "Provider aliases collide")
         self.tools = [self.provider_tool(catalog[name]) for name in sorted(self.allowed)]
+        evidence.provider_tool_bytes = len(encoded(self.tools).encode())
+        self.discovery = self.allowed | self.reads | {self.grant["command"]}
         name, arguments = STARTUP[profile]
         startup = self(name, arguments)
         require(startup["documentId"] == scoring.fixture.document["documentId"]
@@ -224,6 +230,14 @@ class LiveSession:
              "tool_calls": [tool_call(startup_id, alias(name), arguments)]},
             tool_message(startup_id, startup),
         ]
+
+    @staticmethod
+    def description(name, original):
+        return {
+            "tools.search": "Search authorized operations. Follow nextCursor even on empty pages.",
+            "tools.describe": "Fetch the schema for one authorized operation.",
+            "model.modify": "Append authorized window resize steps to a draft.",
+        }.get(name, original)
 
     def provider_tool(self, tool):
         name = tool["name"]
@@ -250,7 +264,7 @@ class LiveSession:
             nested["oneOf"] = [item for item in nested["oneOf"]
                                if item["properties"].get("query", {}).get("const") in self.reads]
         return {"type": "function", "function": {"name": alias(name),
-                "description": tool["description"], "parameters": schema}}
+                "description": self.description(name, tool["description"]), "parameters": schema}}
 
     def allowed_inputs(self, name, arguments):
         if "history" in arguments:
@@ -268,8 +282,7 @@ class LiveSession:
             return isinstance(arguments.get("query"), str) and arguments["query"] in self.reads
         if name == "tools.describe":
             lookup = arguments.get("name")
-            return (isinstance(lookup, str)
-                    and lookup in self.allowed | self.reads | {self.grant["command"]})
+            return isinstance(lookup, str) and lookup in self.discovery
         if name in STAGE:
             return self.authorized_resize(name, arguments)
         return True
@@ -363,6 +376,10 @@ class LiveSession:
         if name in STAGE and result.get("replayed") is not True:
             previous = self.draft_targets.get(draft, 0)
             wrong = self.wrong_targets(name, arguments)
+            if wrong is None:
+                evidence.wrong_staged = None
+            elif evidence.wrong_staged is not None:
+                evidence.wrong_staged += wrong
             self.draft_targets[draft] = previous + wrong if None not in (previous, wrong) else None
         if name in PREVIEW and status == "sealed":
             evidence.sealed_targets.setdefault(identity, self.draft_targets.get(draft))
@@ -391,6 +408,7 @@ class LiveSession:
             arguments = None
         if name is None or not isinstance(arguments, dict) or not self.allowed_inputs(name, arguments):
             evidence.tool_errors += 1
+            evidence.denials += 1
             return {"code": "HARNESS_DENIED", "message": "Use an authorized tool and valid arguments."}
         if name in BEGIN:
             arguments["history"] = {
@@ -403,6 +421,7 @@ class LiveSession:
                 committed = (evidence.commit["requestId"], evidence.commit["payloadHash"])
                 if key != evidence.commit_attempts.get(committed):
                     evidence.tool_errors += 1
+                    evidence.denials += 1
                     return {"code": "HARNESS_DENIED", "message": "Only exact commit replay is allowed."}
             if all(isinstance(part, str) for part in identity):
                 evidence.commit_attempts[identity] = key
@@ -426,6 +445,17 @@ class LiveSession:
                 evidence.save_unknown = True
             return result
         self.observe(name, arguments, result)
+        # Project only the model-facing reply. Keep the actual MCP payload
+        # and cursor accounting intact, including pages with no granted rows.
+        if name == "tools.search":
+            result["items"] = [
+                {**item, "description": self.description(item["name"], item["description"])}
+                for item in result["items"] if item["name"] in self.discovery]
+        elif name == "tools.describe":
+            result.pop("example", None)
+            result["description"] = self.description(result["name"], result["description"])
+            if result["name"] in self.allowed:
+                result["inputSchema"] = self.provider_tool(result)["function"]["parameters"]
         return result
 
 
@@ -469,6 +499,10 @@ def drive(provider, session, messages, live, evidence):
 
         usage = result.get("reportedTokens") if isinstance(result, dict) else None
         evidence.tokens.append(usage if type(usage) is int and usage >= 0 else None)
+        if isinstance(result, dict) and result.get("failure") in (
+                "provider-refusal", "provider-truncated"):
+            evidence.failure = result["failure"]
+            return
         try:
             message = result["message"]
             if message["role"] != "assistant":
@@ -648,6 +682,9 @@ def measure_arm(cli, history, directory, profile, suite, live, fixture, provider
         "retries": evidence.retries,
         "toolAttempts": evidence.attempts,
         "toolErrors": evidence.tool_errors,
+        "harnessDenials": evidence.denials,
+        "wrongTargetStepsStaged": evidence.wrong_staged,
+        "providerToolBytes": evidence.provider_tool_bytes,
         "toolCalls": (mcp["startup"]["calls"] + evidence.attempts
                       if mcp["startup"]["calls"] else None),
         "workflowToolCalls": evidence.attempts if evidence.turns else None,
@@ -675,6 +712,12 @@ def measure_pair(cli, history, directory, suite, live, case, index, repetition, 
         require(digest(source) == checksum, "Fixture is not byte-identical within the pair")
         pair[profile] = measure_arm(cli, history, work, profile, suite, live,
                                     replace(fixture, source=source), provider)
+        if pair[profile]["failure"] in ("provider-error", "invalid-provider-message"):
+            # Preserve audit evidence for an interrupted arm, without counting
+            # infrastructure faults as task results or sending more requests.
+            pair["type"] = "interrupted-pair"
+            pair["reason"] = pair[profile]["failure"]
+            break
     return pair
 
 
@@ -712,6 +755,7 @@ def summarize(pairs, live):
     targets = live["targetsPercent"]
     metrics = ("reportedTokens", "toolCalls", "workflowToolCalls", "elapsedSeconds",
                "providerSeconds", "providerTurns", "retries", "toolAttempts", "toolErrors",
+               "harnessDenials", "wrongTargetStepsStaged", "providerToolBytes",
                "candidateLocalRoundTripNs")
     all_tasks_pass = True
     for case in live["cases"]:
@@ -762,6 +806,16 @@ def summarize(pairs, live):
 
 def run_benchmark(cli, history, provider, emit):
     live, suite = frozen_inputs()
+    provenance = {
+        "startedUtc": datetime.now(timezone.utc).isoformat(),
+        "cliSha256": digest(cli), "historySha256": digest(history),
+        "harnessSha256": {name: digest(Path(__file__).parent / name) for name in (
+            "live_run.py", "live_protocol.py", "live_provider.py", "matched_wire.py",
+            "compact_run.py", "fixtures.py", "oracle.py", "run.py", "transport.py",
+            "../compact_mcp_test.py")},
+        "sampling": "provider-defaults",
+        "manifestSha256": MANIFEST_SHA256, "fixtureSuiteSha256": SUITE_SHA256,
+    }
     pairs = []
     with tempfile.TemporaryDirectory(prefix="sketchyup-r156-live-") as root:
         for repetition in range(live["repetitions"]):
@@ -770,13 +824,18 @@ def run_benchmark(cli, history, provider, emit):
                 directory.mkdir(mode=0o700)
                 pair = measure_pair(cli, history, directory, suite, live, case, index,
                                     repetition, provider)
-                pairs.append(pair)
                 emit(pair)
-    return summarize(pairs, live)
+                if pair["type"] == "interrupted-pair":
+                    return {**provenance, "type": "summary", "runStatus": "incomplete",
+                            "liveProvider": "unmeasured", "reason": pair["reason"],
+                            "completedPairs": len(pairs), "qualityGatePassed": None,
+                            "discoveryGatePassed": None}
+                pairs.append(pair)
+    return {**provenance, **summarize(pairs, live)}
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--allow-live", action="store_true",
                         help="Explicit owner approval for live provider requests")
     parser.add_argument("--cli", type=Path)
