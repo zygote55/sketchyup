@@ -440,7 +440,7 @@ void cabinetScenario(const QJsonObject &scenario, double tolerance) {
 
     const auto items = driver.entities({{"nameContains", fixture["name"]}, {"kind", "component"}});
     check(items.size() == 2, "Discover both same-named cabinet placements without fixture IDs");
-    const auto definitionRef = items.at(0).toObject()["definition"];
+    const auto definitionRef = items.at(0).toObject().value("definition");
     check(definitionRef.isString() && items.at(1).toObject()["definition"] == definitionRef,
           "Both discovered cabinets share one configurable definition");
     const auto pair = measurePair(driver, items, {1, 0, 0}, tolerance);
@@ -625,14 +625,14 @@ void nestedScenario(const QJsonObject &scenario, const QJsonObject &variant, dou
     check(matches.size() == 2,
           "A whole-model name search finds both the real room and its decoy");
     const auto wing = only(driver.entities({{"nameContains", fixture["wingName"]}, {"kind", "group"}}),
-                           "Find the named wing")["ref"];
+                           "Find the named wing").value("ref");
     const auto enclosure =
         only(driver.entities({{"nameContains", fixture["enclosureName"]},
                               {"parent", wing}, {"kind", "group"}}),
-             "Find the front enclosure within the wing")["ref"];
+             "Find the front enclosure within the wing").value("ref");
     const auto room =
         only(driver.entities({{"nameContains", roomName}, {"parent", enclosure}, {"kind", "group"}}),
-             "Find the room within the front enclosure")["ref"];
+             "Find the room within the front enclosure").value("ref");
     const auto candidates = driver.entities(
         {{"nameContains", fixture["windowName"]}, {"parent", room}, {"kind", "component"}});
     const auto pair = measurePair(driver, candidates, vector(variant["viewerRight"]), tolerance);
