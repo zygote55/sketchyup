@@ -15,7 +15,7 @@ L3 (the pin) and L4 need the repository files; they run in `source` mode.
       install lines (L3 and L4). The CTest test ifc_library_source (a git checkout) and package
       acceptance run it; --pkgbuild names the PKGBUILD when it is not packaging/arch/PKGBUILD.
 
-L1  Only sketchyup-ifc-worker links IfcOpenShell or OpenCASCADE.
+L1  Only the installed sketchyup-ifc-worker may link IfcOpenShell or OpenCASCADE.
 L2  The worker and the libraries have a RUNPATH of $ORIGIN (not an RPATH) and a copy of the
     libraries found through LD_LIBRARY_PATH is the one the worker loads.
 L3  The notices and the written source offers are installed (naming the OpenCASCADE tag of the
@@ -46,6 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PRIVATE = Path("lib") / "sketchyup"
 WORKER = "sketchyup-ifc-worker"
+SANDBOX_TEST = "ifc_sandbox_tests"
 LIBRARY_PATTERNS = (r"libifcopenshell\.", r"ifcopenshell_", r"libTK")
 # The OpenCASCADE toolkits of the STEP mode (ADR 0172 section 1): the reader and writer, and the XDE
 # document. The worker links them directly, so a package without them has no STEP mode.
@@ -118,6 +119,8 @@ def check_l1(prefix, others, problems):
     # link OpenCASCADE, rightly, where the machine has it installed).
     for directory in (prefix / "bin", private):
         if directory.is_dir():
+            if (directory / SANDBOX_TEST).exists():
+                problems.append(f"L1: the test-only IFC sandbox baseline is installed in {directory}")
             candidates += [p for p in directory.iterdir() if p.is_file() and p.name.startswith("sketchyup")]
     checked = 0
     for path in candidates:
@@ -434,8 +437,10 @@ def main(argv):
             if done.returncode != 0:
                 print(done.stdout + done.stderr, file=sys.stderr)
                 return 1
-            # Every other executable the build made must not link the library either.
-            others = [p for p in build.iterdir() if p.is_file() and not p.name.startswith("sketchyup-ifc-worker")]
+            # ADR 0183 S2 compares the sandboxed worker with the same helper
+            # code linked into a test-only baseline. Exclude only that build
+            # artifact. check_l1 rejects it in either install directory.
+            others = [p for p in build.iterdir() if p.is_file() and p.name != SANDBOX_TEST]
             problems, summary = run_checks(prefix, others)
         return report(problems, summary)
     prefix = Path(args.prefix)

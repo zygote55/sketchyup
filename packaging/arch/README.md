@@ -184,6 +184,11 @@ it takes 13 minutes with four jobs on four CPUs and about an hour with one. The 
 `sketchyup`. Package acceptance uses it when building a same-source prior package, so each
 acceptance run builds IfcOpenShell only for the candidate.
 
+The build also links the IFC helper into `ifc_sandbox_tests` to compare the
+sandboxed worker with the same code running in the test process. The
+linkage audit excludes this build-only test and rejects it in either
+installation directory (`/usr/bin` or `/usr/lib/sketchyup`).
+
 Acceptance (`verify-package.sh`) installs `sketchyup-ifc` after the upgrade and checks, with
 `scripts/verify-ifc-library.py package`, the installed files against checks L1 to L6 of ADR 0171
 section 6.3: no other executable links IfcOpenShell or OpenCASCADE; `RUNPATH`s and a replacement
