@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.15.0 — unreleased
+## 1.15.0 — 2026-12-20
+
+Tag `v1.15.0` · [GitHub release](https://github.com/zygote55/sketchyup/releases/tag/v1.15.0) · [Release record](docs/verification/G-1.15.0.md)
 
 - Draw joined straight walls and place windows and doors. Edit fixed offsets
   and equal clear spacing in **Draw → Wall plan**.

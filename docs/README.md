@@ -10,6 +10,8 @@ Start with the [user guide](USER_GUIDE.md). The rest of this folder is grouped b
 | [Feature reference](FEATURES.md) | Tools and shortcuts, saving and recovery, the assistant, rendering and animation. |
 | [Command-line reference](COMMAND_LINE.md) | `sketchyup-cli`: inspection, scripts, recipes, sessions, MCP and file exchange. |
 | [Support matrix](SUPPORT_MATRIX.md) | What the current release supports and tests, and its limits. |
+| [Wall plan](WALL_PLAN.md) | Edit two rooms, review quantities and update linked sheets. |
+| [MCP workflows](MCP_WORKFLOWS.md) | Review a proposal in the desktop app or stage a file revision. |
 | [Release notes](RELEASE_NOTES.md) | Each release: what changed, upgrade and rollback, known limitations. |
 | [Changelog](../CHANGELOG.md) | A shorter list of changes per release. |
 
@@ -27,7 +29,7 @@ Start with the [user guide](USER_GUIDE.md). The rest of this folder is grouped b
 | Document | What it covers |
 | --- | --- |
 | [Build plan](BUILD_PLAN.md) | Intended behavior, milestones M0 to M10 and their acceptance gates. |
-| [After 1.9.0: build plan](BUILD_PLAN.md#post-190-plan) and [PR sequence](PR_ROADMAP.md#post-190-roadmap) | Proposed 1.9.1–1.15 tracks: automation diagnostics, compact file agent, human layout, embedded assistant, desktop review and conditional architectural workflows. Start with [R120](PR_ROADMAP.md#r120). |
+| [After 1.9.0: build plan](BUILD_PLAN.md#post-190-plan) and [PR sequence](PR_ROADMAP.md#post-190-roadmap) | Original milestones for automation, layout, desktop review and connected plans. The [1.15.0 release record](verification/G-1.15.0.md#candidate) lists the work that shipped. |
 | [Scope matrix](SCOPE.md) | Every scope row, from the native foundation to expanded parity work, with its acceptance criteria and exclusions. |
 | [UX design](UX_DESIGN.md) | The interface design, with the mockups in [`mockups/`](mockups/). |
 | [`decisions/`](decisions/) | Numbered architecture decision records (ADRs). Start with the [baseline](decisions/0001-baseline.md), the [native spikes](decisions/0002-native-spikes.md) and the [compatibility gaps](decisions/0003-compatibility-gaps.md). |
@@ -38,7 +40,7 @@ Start with the [user guide](USER_GUIDE.md). The rest of this folder is grouped b
 | --- | --- |
 | [Roadmap](PR_ROADMAP.md) | Every roadmap entry (R001 onward), its status and its pull requests. |
 | Milestone acceptance | The procedures for [M5](M5_ACCEPTANCE.md), [M6](M6_ACCEPTANCE.md), [M7](M7_ACCEPTANCE.md), [M8](M8_ACCEPTANCE.md), [M9](M9_ACCEPTANCE.md) and [M10](M10_ACCEPTANCE.md) (each release since 1.1.0), and the [M9 hardware session](M9_HARDWARE_SESSION.md). |
-| [`verification/`](verification/) | Evidence for each roadmap entry (`R…`), CI investigations (`CI-…`), milestone gates (`M0.md` to `M9.md`) and release records (`G-1.4.0.md` onward, latest [G-1.7.0](verification/G-1.7.0.md)). |
+| [`verification/`](verification/) | Evidence for each roadmap entry (`R…`), CI investigations (`CI-…`), milestone gates (`M0.md` to `M9.md`) and release records (`G-1.4.0.md` onward, latest [G-1.15.0](verification/G-1.15.0.md)). |
 | [STEP-SOURCE.txt](STEP-SOURCE.txt) | Where the source of the STEP libraries is, as their licenses require. |
 
 ## Images

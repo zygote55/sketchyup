@@ -484,7 +484,12 @@ An unsupported solid must remain indeterminate, and a failed clearance
 assertion must leave the prior draft intact. Recheck undo, selection, shared
 definitions, template bindings, schema drift and prior-reader compatibility.
 
-## 1.15.0 candidate
+<a id="1150-candidate"></a>
+
+## The 1.15.0 release
+
+[SketchyUp 1.15.0 passed these checks and shipped on 20 December 2026](verification/G-1.15.0.md).
+The [provider evaluation](verification/R086o-rc1150-remote-evaluation.md) used the same commit as the published tag.
 
 The integration branch combines the file-agent, layout, preview, proposal and
 connected-plan milestones with F10. The separate A12 surface remains outside

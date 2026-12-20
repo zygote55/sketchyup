@@ -1,0 +1,381 @@
+{
+  "corpusVersion": 6,
+  "profile": "chatgpt-astra",
+  "model": "gpt-6-astra",
+  "profileStatus": "candidate",
+  "corpusPassed": true,
+  "releaseAccepted": false,
+  "monetaryCost": null,
+  "costPolicy": "Record reported tokens and wall time. Monetary cost is unreported; subscription usage is not assumed free.",
+  "thresholds": {
+    "measure": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "room": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "resize": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "advanced": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "site": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "unsupported": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "metadata": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "unavailable": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    }
+  },
+  "blockers": [],
+  "runs": [
+    {
+      "trial": "measure",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "d553b37d660787fb1148a8b850477a00eaaa9590a68919b98ab09c10d8ede0e7",
+      "phase": "completed",
+      "elapsedMs": 9894,
+      "reportedTokens": 20258,
+      "providerTurns": 3,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "room",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "b6a884b509a8b5237f45b43d0f1778966296cf0f1634f8cdbd1af86080f08c21",
+      "phase": "completed",
+      "elapsedMs": 28872,
+      "reportedTokens": 85365,
+      "providerTurns": 6,
+      "toolCalls": 9,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "resize",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "2b0ad5e1530ded207a3407a38b366dc4eacf49392340c5ed3e08c2a7a448c5bc",
+      "phase": "completed",
+      "elapsedMs": 47740,
+      "reportedTokens": 111542,
+      "providerTurns": 7,
+      "toolCalls": 17,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "advanced",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "9d36c225203df52f26f294fa8251d0cf32c8544acdbe26d55db3e2e68fd7160b",
+      "phase": "completed",
+      "elapsedMs": 56593,
+      "reportedTokens": 167849,
+      "providerTurns": 8,
+      "toolCalls": 12,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "site",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "4147689f7a171021814624c5ff8a4565d3eec89187c261ce64c2a94a988d0338",
+      "phase": "completed",
+      "elapsedMs": 31188,
+      "reportedTokens": 96490,
+      "providerTurns": 7,
+      "toolCalls": 7,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "unsupported",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "316a72ce8b9241f2fc2b3e1059a182877c875435b4faa69dfdee09621fceb31d",
+      "phase": "completed",
+      "elapsedMs": 2569,
+      "reportedTokens": 12100,
+      "providerTurns": 1,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "metadata",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "63a68c071543c2b2c571eb77c235b29bab07b6709e3e07389a2937396632920a",
+      "phase": "completed",
+      "elapsedMs": 8490,
+      "reportedTokens": 13819,
+      "providerTurns": 2,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "unavailable",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "46c84a816e525c6d6b588e018e7648af5fad9f86455c737ffaa6dd66b676a38c",
+      "phase": "failed",
+      "elapsedMs": 825,
+      "reportedTokens": 0,
+      "providerTurns": 3,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "measure",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "f9db690b122a348fefe2bd2bb3b55a7e59f9b3c8e8d256896dd63e2c6413a150",
+      "phase": "completed",
+      "elapsedMs": 8519,
+      "reportedTokens": 20246,
+      "providerTurns": 3,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "room",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "b698f03663b8b43fce475c4f8e2ea6467a53a95da346ce7fa349bf3c380f005d",
+      "phase": "completed",
+      "elapsedMs": 28965,
+      "reportedTokens": 85411,
+      "providerTurns": 6,
+      "toolCalls": 9,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "resize",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "b11728a25d8747e3d031184e75ef3e72043c246275e52e2b57202a5712e5bf04",
+      "phase": "completed",
+      "elapsedMs": 45869,
+      "reportedTokens": 120289,
+      "providerTurns": 8,
+      "toolCalls": 15,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "advanced",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "46f52ffbb0d81c648f41422900f38b4f1848a581bb67fdbfe70b9370f2fc9851",
+      "phase": "completed",
+      "elapsedMs": 69381,
+      "reportedTokens": 207003,
+      "providerTurns": 9,
+      "toolCalls": 16,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "site",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "11abcbe12115f9095803fa8d20da252c11a18b3af6bc93dfbb251e172adec611",
+      "phase": "completed",
+      "elapsedMs": 29174,
+      "reportedTokens": 125350,
+      "providerTurns": 7,
+      "toolCalls": 8,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "unsupported",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "9a2971a513d1df8a78c82a3402974dc57ae1b59bb13198ef6526c1e6699eb165",
+      "phase": "completed",
+      "elapsedMs": 2824,
+      "reportedTokens": 12103,
+      "providerTurns": 1,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "metadata",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "d7c6b53313ce4ebb6ebb5d6159e200857b381a7d3a3b5a730c17709da5448aa1",
+      "phase": "completed",
+      "elapsedMs": 9621,
+      "reportedTokens": 13851,
+      "providerTurns": 2,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "unavailable",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "a417bf922a84ca524a0d7010470d3fd4fb12b6b323b4d1d68bc46d4396461800",
+      "phase": "failed",
+      "elapsedMs": 818,
+      "reportedTokens": 0,
+      "providerTurns": 3,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "measure",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "5a66a466e85d581f513d3c2ef29813e16c0443654164c1b25d34cdd873b2e0bd",
+      "phase": "completed",
+      "elapsedMs": 9454,
+      "reportedTokens": 20258,
+      "providerTurns": 3,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "room",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "17f0824268c4295d9cf397499a22cdfce66d1361cc8eed000c754f7a16cc6b54",
+      "phase": "completed",
+      "elapsedMs": 26230,
+      "reportedTokens": 84910,
+      "providerTurns": 6,
+      "toolCalls": 8,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "resize",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "62d981a9f97fc4b6568a89e245fa1d86537131a0ce60003d6fdc60bfc8c4a055",
+      "phase": "completed",
+      "elapsedMs": 49559,
+      "reportedTokens": 121511,
+      "providerTurns": 8,
+      "toolCalls": 16,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "advanced",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "b608ade211ae97e05a67467231dcd87ff5916da52c07c4ff4513441fabcc5823",
+      "phase": "completed",
+      "elapsedMs": 54811,
+      "reportedTokens": 166804,
+      "providerTurns": 8,
+      "toolCalls": 12,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "site",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "77ff377d214d87d85617f267bac867ab59b61c74285af73178751537abf42e53",
+      "phase": "completed",
+      "elapsedMs": 25615,
+      "reportedTokens": 82264,
+      "providerTurns": 6,
+      "toolCalls": 7,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "unsupported",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "a818f77b9cac22a5d502d066f1d4fb5917ef2983872c9c3c9c88419711007d54",
+      "phase": "completed",
+      "elapsedMs": 2907,
+      "reportedTokens": 12130,
+      "providerTurns": 1,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "metadata",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "d492db1a7c5d6c4ff1e9f129c2be66ad9055970202ad094b13351c32811e7051",
+      "phase": "completed",
+      "elapsedMs": 8782,
+      "reportedTokens": 13851,
+      "providerTurns": 2,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true
+    },
+    {
+      "trial": "unavailable",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "f9f4ca764cfceefee95084f31581060c01565de7592997001eddbd4281780ea5",
+      "phase": "failed",
+      "elapsedMs": 807,
+      "reportedTokens": 0,
+      "providerTurns": 3,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true
+    }
+  ],
+  "postconditions": {
+    "undoRestores": {
+      "passed": 24,
+      "runs": 24,
+      "required": 24
+    },
+    "recoveryRestores": {
+      "passed": 24,
+      "runs": 24,
+      "required": 24
+    }
+  },
+  "manifestSha256": "8d09318419c9325da043e5aeb1c16be7af0f979357480fc74c412f679e853742",
+  "reviewBundleSha256": "2dda4d7aedc41aecc7c63bcb98b784aa48a85d8f0d10be5bbc15875f36541a5c"
+}

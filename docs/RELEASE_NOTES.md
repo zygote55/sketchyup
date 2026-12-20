@@ -1,10 +1,11 @@
 # SketchyUp release notes
 
-## 1.15.0 candidate
+## 1.15.0
 
-This is the first integrated candidate after 1.9.0. The intermediate milestones
-were development branches. Qualification is in progress. No tag or package has
-been published for this candidate.
+[SketchyUp 1.15.0](https://github.com/zygote55/sketchyup/releases/tag/v1.15.0) shipped on 20 December 2026.
+It combines the milestones developed since 1.9.0 in a single release.
+The [release record](verification/G-1.15.0.md) lists the tested packages,
+compatibility checks and known limitations.
 
 ### Revise a floor plan
 
@@ -27,13 +28,16 @@ Desktop proposals require a human decision in the bound window. File writes
 require a launcher grant. Sandboxed preview and sheet PDF helpers require a
 supported Linux x86-64 runtime. Numerical inspection remains available when a
 helper refuses a job. The embedded assistant retains its v6 evaluation surface.
-Live release results are pending the frozen candidate.
+The [provider evaluation](verification/R086o-rc1150-remote-evaluation.md)
+passed all 21 live trials and three offline controls.
 
 ### Upgrade and rollback
 
-The Arch package recipe targets `sketchyup-1.15.0-1` and the optional matching
-`sketchyup-ifc` package. Keep the 1.9.0 packages and a native backup before
-upgrading. To roll back, remove the matching IFC helper first, install
+Keep the 1.9.0 packages and a native backup before upgrading. Install
+`sketchyup-1.15.0-1` with `pacman -U`. If you use the optional IFC and STEP
+helper, include `sketchyup-ifc-1.15.0-1` in the same transaction.
+
+To roll back, remove the matching IFC helper first, install
 `sketchyup-1.9.0-1`, then install the 1.9.0 IFC helper if needed.
 
 The reader accepts native schemas 1–37. Graph-free files retain the previous

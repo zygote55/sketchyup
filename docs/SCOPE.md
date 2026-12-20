@@ -1,11 +1,11 @@
 # Scope and acceptance matrix
 
-The [1.15 candidate](M10_ACCEPTANCE.md#1150-candidate) includes the
+The [1.15.0 release](verification/G-1.15.0.md) includes the
 [connected plan](verification/F09-wall-plan.md) and [linked revision](verification/F10-linked-plan.md).
-The separate A12 assistant surface is outside this candidate.
+The separate A12 assistant surface remains outside this release.
 
-Status: the [1.9.0 support matrix](SUPPORT_MATRIX.md) describes shipped behavior.
-The [post-1.9.0 additions](#post-190-scope) are proposals dated 2026-12-12 (revised 2026-12-13).
+The [support matrix](SUPPORT_MATRIX.md) describes shipped behavior.
+The [post-1.9.0 additions](#post-190-scope) describe the original proposals.
 See the [build plan](BUILD_PLAN.md) for gate definitions and
 [AI contract](AI_MODELING.md) for automation semantics. The
 [PR roadmap coverage table](PR_ROADMAP.md#scope-to-pr-coverage) maps all 82 rows

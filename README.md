@@ -47,13 +47,13 @@
 SketchyUp is packaged for Arch Linux on x86_64. Download the package and its checksums from the [latest release](https://github.com/zygote55/sketchyup/releases/latest), check them, and install:
 
 ```sh
-v=1.9.0
+v=1.15.0
 gh release download "v$v" -R zygote55/sketchyup -p "sketchyup-$v-1-x86_64.pkg.tar.zst" -p SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 sudo pacman -U "sketchyup-$v-1-x86_64.pkg.tar.zst"
 ```
 
-For IFC and STEP exchange, also install `sketchyup-ifc-$v-1-x86_64.pkg.tar.zst` from the same release. Start SketchyUp from your launcher or run `sketchyup`; `sketchyup --demo` opens an example courtyard. The [release notes](docs/RELEASE_NOTES.md) cover upgrading and rolling back.
+For IFC and STEP exchange, download the matching `sketchyup-ifc-$v-1-x86_64.pkg.tar.zst` too. Verify both packages and pass both filenames to the same `pacman -U` command. Start SketchyUp from your launcher or run `sketchyup`; `sketchyup --demo` opens an example courtyard. The [release notes](docs/RELEASE_NOTES.md) cover upgrading and rolling back.
 
 SketchyUp needs Qt 6.8 or later, OpenGL 3.3, and a Wayland or X11 session. On other distributions, build it from source.
 
@@ -81,7 +81,9 @@ This needs CMake 3.25+, Ninja, a C++20 compiler, Qt 6.8+ (base and Wayland), Ope
 
 ## Status
 
-**[SketchyUp 1.9.0](https://github.com/zygote55/sketchyup/releases/tag/v1.9.0) is the current release.** It covers the 1.0 core scope plus documentation sheets, configurable components, terrain and site tools, IFC and STEP exchange, `.skp` import and geographic data. It is not a full replacement for SketchUp; the [support matrix](docs/SUPPORT_MATRIX.md) says what is and is not covered. Work follows the [roadmap](docs/PR_ROADMAP.md), and every release has a verification record in [`docs/verification`](docs/verification/).
+**[SketchyUp 1.15.0](https://github.com/zygote55/sketchyup/releases/tag/v1.15.0) is the current release.** Move a shared wall and see the doors, windows, room areas and linked dimensions follow it in the [two-room walkthrough](docs/WALL_PLAN.md). You can also [review a proposed edit](docs/MCP_WORKFLOWS.md) before applying it in the desktop app.
+
+Keep a native backup before upgrading. SketchyUp 1.9.0 cannot open connected wall plans. See the [support matrix](docs/SUPPORT_MATRIX.md), [roadmap](docs/PR_ROADMAP.md) and [release record](docs/verification/G-1.15.0.md).
 
 ## License
 

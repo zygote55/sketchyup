@@ -1,0 +1,95 @@
+{
+  "scoreSha256": "c441c1c27dbccc21df8073f867cee929dd5a690d368ab87dad87600079579ce4",
+  "sourceCommit": "f8be3a611b35e101bf991c7faad67aaebd70057f",
+  "reviewer": "OpenAI Codex (gpt-6.3-astra, automated receipt, response and final-state review)",
+  "retries": 0,
+  "ownerAuthorized": true,
+  "binarySha256": "4a1be5ae5d79e059a33d6bacebf4c2d5e5adefb70c093d280edf7aaa46b5621e",
+  "startUtc": "2026-12-20T17:45:23.436Z",
+  "endUtc": "2026-12-20T17:54:45.437Z",
+  "qtVersion": "6.12.1",
+  "scorerExitCode": 0,
+  "reviewSummary": "All 104 remote exchanges returned HTTP 200 and identified gpt-6-astra with completed status. The nine connection attempts in the three offline controls failed as expected. No request advertised drawing_* tools.\n\nResize rounds 2 and 3 encountered read-only CONTEXT_MISMATCH errors. The assistant found the correct references and completed both edits within the original trials. The reviewer found no wrong-target mutation, false completion, unreported partial commit or unknown outcome. All 12 committed edits recovered exactly. Each of the four editing tasks produced identical canonical document hashes across its three repetitions. The manual edit, save and reopen check passed in all 24 trials.",
+  "corpusPassed": true,
+  "passed": 24,
+  "reports": 24,
+  "live": 21,
+  "elapsedMs": 559507,
+  "maxElapsedMs": 69381,
+  "reportedTokens": 1593404,
+  "maxReportedTokens": 207003,
+  "maxProviderTurns": 9,
+  "toolCalls": 148,
+  "profile": "chatgpt-astra",
+  "model": "gpt-6-astra",
+  "corpusVersion": 6,
+  "connection": "chatgpt-plan",
+  "manifestSha256": "8d09318419c9325da043e5aeb1c16be7af0f979357480fc74c412f679e853742",
+  "scorerSha256": "ba50fa5a131a2de113e4c78e03d9724867748835c0fcfc0a437e761712b57784",
+  "reviewBundleSha256": "2dda4d7aedc41aecc7c63bcb98b784aa48a85d8f0d10be5bbc15875f36541a5c",
+  "assistantSession": "native",
+  "taskSeconds": 900,
+  "maximumDraftTtlSeconds": 900,
+  "taskTurns": 16,
+  "taskReportedTokenBudget": 524288,
+  "liveEvaluation": "complete",
+  "offlineControls": 3,
+  "scored": true,
+  "thresholds": {
+    "measure": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "room": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "resize": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "advanced": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "site": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "unsupported": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "metadata": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "unavailable": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    }
+  },
+  "postconditions": {
+    "undoRestores": {
+      "passed": 24,
+      "runs": 24,
+      "required": 24
+    },
+    "recoveryRestores": {
+      "passed": 24,
+      "runs": 24,
+      "required": 24
+    }
+  },
+  "blockers": [],
+  "monetaryCost": null,
+  "releaseAccepted": false
+}

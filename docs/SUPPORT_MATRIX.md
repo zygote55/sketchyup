@@ -1,13 +1,20 @@
 # SketchyUp support matrix
 
-## 1.15.0 candidate
+## 1.15.0
 
-The [release notes](RELEASE_NOTES.md) describe the candidate upgrade from
-1.9.0. The [wall plan guide](WALL_PLAN.md) defines the supported geometry,
-links and reporting limits. Desktop Propose and file Automate have separate
-grants and approval rules. See [MCP workflows](MCP_WORKFLOWS.md). Native
-schemas 36 and 37 require a new reader. The published support declaration
-below stays in force until the M10 record is complete.
+The platform requirements and model limits of 1.9.0 below still apply.
+The [release record](verification/G-1.15.0.md) covers the 1.15.0 packages,
+migration checks, desktop tests and provider evaluation.
+
+- [Connected plans](WALL_PLAN.md) support one level, 64 straight walls,
+  128 nodes and 256 openings. Driving dimensions support fixed offsets and
+  equal clear spacing. Check room diagnostics before relying on totals.
+- The reader accepts native schemas 1–37. Connected walls use 36 and driving
+  dimensions use 37. Keep a [backup for rollback](RELEASE_NOTES.md#upgrade-and-rollback)
+  to 1.9.0, which reads through 35.
+- [Desktop Propose and file Automate](MCP_WORKFLOWS.md) have separate grants.
+  A person approves desktop proposals in the bound window. Sandboxed file
+  previews and sheet PDF export require a compatible Linux x86-64 runtime.
 
 ## 1.9.0
 

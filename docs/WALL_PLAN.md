@@ -1,6 +1,6 @@
 # Edit two rooms with a shared wall
 
-Use the 1.15 development build for driving dimensions. Keep a separate copy
+Use SketchyUp 1.15.0 for driving dimensions. Keep a separate copy
 for older readers. Connected walls require schema 36, and adding a driving
 dimension requires schema 37.
 
