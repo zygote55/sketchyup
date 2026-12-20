@@ -77,7 +77,7 @@ QJsonObject StagingSession::envelope(const Document &live, const QString &stageI
 }
 QJsonObject StagingSession::prepare(const Document &live, const QJsonObject &batch,
                                     int ttlSeconds, InspectionSurface surface,
-                                    CompactPreparation *compact) {
+                                    CompactPreparation *compact, InstanceEditPolicy instanceEdits) {
     prune();
     if (ttlSeconds < 1 || ttlSeconds > limits_.maximumTtlSeconds)
         fail("INVALID_REQUEST", "Staging TTL exceeds the host's configured lifetime");
@@ -97,8 +97,9 @@ QJsonObject StagingSession::prepare(const Document &live, const QJsonObject &bat
         std::make_shared<const Document::PreparedEdit>(live.prepareEdit([&](Document &draft) {
             stage.result = compact ? executeCompactBatch(draft, batch, compact->batch,
                                                          compact->resolve, compact->resolved,
-                                                         compact->checkScope)
-                                   : executeBatch(draft, batch, BatchResponse::CreatedIds);
+                                                         compact->checkScope, instanceEdits)
+                                   : executeBatch(draft, batch, BatchResponse::CreatedIds, nullptr,
+                                                  {}, instanceEdits);
             if (surface == InspectionSurface::External && draft.revision() == live.revision()) {
                 const auto commands = batch["commands"].toArray();
                 if (std::any_of(commands.begin(), commands.end(), [](const auto &value) {

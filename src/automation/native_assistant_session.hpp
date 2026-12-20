@@ -15,6 +15,7 @@ class NativeAssistantSession {
         TransactionCoordinator::Options options = nativeAssistantTransactionOptions());
     ~NativeAssistantSession();
     AssistantBackend backend();
+    AssistantBackend backend(const AssistantTask::Options &options);
     QJsonObject state() const;
     QJsonObject execute(const QJsonObject &request);
     std::shared_ptr<const Document::PreparedEdit> previewEdit(const QJsonObject &sealed);
@@ -22,6 +23,8 @@ class NativeAssistantSession {
     void close();
 
   private:
+    struct TaskGrant;
+    QJsonObject execute(const QJsonObject &request, TaskGrant *grant);
     Document &document_;
     Document::SaveStamp scope_;
     const Selection *selection_;

@@ -15,8 +15,6 @@ for attempt in 1 2 3; do
   sleep $((attempt * 30))
 done
 chown -R builder:builder /work/package
-cp PKGBUILD PKGBUILD.current
-trap 'if [[ -f PKGBUILD.current ]]; then mv PKGBUILD.current PKGBUILD; chown builder:builder PKGBUILD; fi' EXIT
 # PKGBUILD is this script's one version source; package-source.sh already checked it
 # against CMakeLists.txt, and the extracted source is checked again below.
 package_version=$(sed -n 's/^pkgver=\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' PKGBUILD)
@@ -25,15 +23,10 @@ package_release=$(sed -n 's/^pkgrel=\([0-9][0-9]*\)$/\1/p' PKGBUILD)
   echo 'Package acceptance requires an x.y.z pkgver and an integer pkgrel.' >&2
   exit 1
 }
-# Both packages build from the same source. The prior package is the previous release
-# in the series: a later pkgrel upgrades from the previous pkgrel of the same version;
-# the first pkgrel of a patch version x.y.z (z >= 1) upgrades from x.y.(z-1)-1; and the
-# first pkgrel of x.y.0 upgrades from the newest earlier entry of released_packages
-# (1.0.0-1 from the development package 0.1.0-3, 1.1.0-1 from 1.0.1-1, 1.2.0-1 from
-# 1.1.1-1, 1.3.0-1 from 1.2.0-1, 1.4.0-1 from 1.3.0-1, 1.5.0-1 from 1.4.0-1, 1.6.0-1 from
-# 1.5.0-1, 1.6.1-1 from 1.6.0-1, 1.7.0-1 from 1.6.1-1, 1.8.0-1 from 1.7.0-1, and 1.9.0-1 from
-# 1.8.0-1). Add each published release to this table, oldest first.
-released_packages=(0.1.0-3 1.0.0-1 1.0.1-1 1.1.0-1 1.1.1-1 1.2.0-1 1.3.0-1 1.4.0-1 1.5.0-1 1.6.0-1 1.6.1-1 1.7.0-1 1.8.0-1 1.9.0-1)
+# Later pkgrels use the preceding pkgrel, patch releases use the preceding patch,
+# and the first pkgrel of x.y.0 uses the newest earlier published package.
+# Add each published release to this table, oldest first.
+released_packages=(0.1.0-3 1.0.0-1 1.0.1-1 1.1.0-1 1.1.1-1 1.2.0-1 1.3.0-1 1.4.0-1 1.5.0-1 1.6.0-1 1.6.1-1 1.7.0-1 1.8.0-1 1.9.0-1 1.15.0-1)
 for (( index = 1; index < ${#released_packages[@]}; index++ )); do
   (( $(vercmp "${released_packages[index]}" "${released_packages[index - 1]}") > 0 )) || {
     echo "released_packages is not in vercmp order at ${released_packages[index]}." >&2
@@ -72,10 +65,9 @@ fi
   exit 1
 }
 source_dir=/work/package/src/sketchyup-$package_version
-# Optional released-package format check (ADR 0163 downgrade window). The real
-# previous release is unpacked into a private directory, never installed through
-# pacman, so the package lifecycle below is unchanged. Its own Qt libraries come
-# from this pinned image, the snapshot the release was built on.
+prior_archive=sketchyup-$prior_version-$prior_release-x86_64.pkg.tar.zst
+# Keep a copy of the published CLI available to the candidate tests and to the
+# downgrade checks after pacman replaces the installed prior application.
 declare -A known_release_sha256=(
   [sketchyup-1.0.0-1-x86_64.pkg.tar.zst]=9405d89c87c27443527973f7637794fe73455e1d4034a71029d7b23c103d57f7
   [sketchyup-1.0.1-1-x86_64.pkg.tar.zst]=91e807851d40525ce5429814f88b59c4fef9321de121f165e9e33429b82869f5
@@ -90,79 +82,63 @@ declare -A known_release_sha256=(
   [sketchyup-1.7.0-1-x86_64.pkg.tar.zst]=8b51842e3ab746b9b766f0e489d7de5e1a9f9497eea98d316a54759b4cc3170d
   [sketchyup-1.8.0-1-x86_64.pkg.tar.zst]=d44e2f6632712232d889e5deec0e8178cc670df8def1502249a8fb571e21dd34
   [sketchyup-1.9.0-1-x86_64.pkg.tar.zst]=0e1911aa38c1be66d34b5677bf7b8fc007d7713261d8e4e84c693f974f0b0ce2
+  [sketchyup-1.15.0-1-x86_64.pkg.tar.zst]=3ece5a8b9e9213c406c10c6c66c64da11657b2a0499c9e35effc31238ac381e6
 )
 prior_release_cli=
 if [[ -n ${SKETCHYUP_PRIOR_RELEASE_PACKAGE:-} ]]; then
-  release_package=$SKETCHYUP_PRIOR_RELEASE_PACKAGE
-  release_name=$(basename "$release_package")
-  release_sha256=${SKETCHYUP_PRIOR_RELEASE_SHA256:-${known_release_sha256[$release_name]:-}}
+  release_package=$(realpath -- "$SKETCHYUP_PRIOR_RELEASE_PACKAGE")
+  release_sha256=${known_release_sha256[$prior_archive]:-${SKETCHYUP_PRIOR_RELEASE_SHA256:-}}
   [[ -f $release_package && -n $release_sha256 ]] || {
     echo "Prior release package $release_package is missing or has no pinned SHA-256." >&2
     exit 1
   }
   [[ $(sha256sum "$release_package" | cut -d' ' -f1) == "$release_sha256" ]] || {
-    echo "Prior release package $release_name does not match its pinned SHA-256." >&2
+    echo "Prior release package $release_package does not match the pinned SHA-256 for $prior_archive." >&2
+    exit 1
+  }
+  [[ $(pacman -Qp "$release_package") == "sketchyup $prior_version-$prior_release" ]] || {
+    echo "Expected the sketchyup $prior_version-$prior_release application package: $release_package." >&2
     exit 1
   }
   rm -rf /work/prior-release
   install -d /work/prior-release
   bsdtar -xf "$release_package" -C /work/prior-release --exclude '.*'
   prior_release_cli=/work/prior-release/usr/bin/sketchyup-cli
-  printf 'Prior release %s: %s\n' "$release_name" "$("$prior_release_cli" --version)"
+  release_cli_version=$("$prior_release_cli" --version)
+  printf 'Prior release %s: %s\n' "$prior_archive" "$release_cli_version"
+  candidate_check=()
 else
-  printf 'Prior-release format check skipped: SKETCHYUP_PRIOR_RELEASE_PACKAGE is unset.\n'
+  if [[ $package_version-$package_release == 1.16.0-1 ]]; then
+    echo "Set SKETCHYUP_PRIOR_RELEASE_PACKAGE to the published $prior_archive for this upgrade." >&2
+    exit 1
+  fi
+  # Other revisions can still exercise package lifecycle hooks with a lower
+  # package version built from the same source, once without the IFC helper.
+  printf 'Using a same-source prior package; published-release format checks are skipped.\n'
+  cp PKGBUILD PKGBUILD.current
+  trap 'if [[ -f PKGBUILD.current ]]; then mv PKGBUILD.current PKGBUILD; chown builder:builder PKGBUILD; fi' EXIT
+  sed -i -e "s/^pkgver=$package_version$/pkgver=$prior_version/" \
+    -e "s/^pkgrel=$package_release$/pkgrel=$prior_release/" \
+    -e "s/^_srcname=.*$/_srcname=sketchyup-$package_version/" PKGBUILD
+  runuser -u builder -- env CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" \
+    SKETCHYUP_PACKAGE_WITHOUT_IFC=1 makepkg --noconfirm --force
+  mv PKGBUILD.current PKGBUILD
+  chown builder:builder PKGBUILD
+  release_package=/work/package/$prior_archive
+  candidate_check=(--nocheck)
 fi
-sed -i -e "s/^pkgver=$package_version$/pkgver=$prior_version/" \
-  -e "s/^pkgrel=$package_release$/pkgrel=$prior_release/" \
-  -e "s/^_srcname=.*$/_srcname=sketchyup-$package_version/" PKGBUILD
-# check() runs ctest; drawing_sheet_io_tests, component_parameter_io_tests, terrain_io_tests,
-# geographic_site_tests, presentation_io_tests, material_texture_size_tests and style_bundle_tests
-# also drive the released CLI when set.
-# The preceding package exists to test install and upgrade, so it skips IfcOpenShell (about 15 to
-# 30 minutes of compiling) and the sketchyup-ifc package; the current package builds both.
 runuser -u builder -- env CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" \
-  SKETCHYUP_PRIOR_CLI="$prior_release_cli" SKETCHYUP_PACKAGE_WITHOUT_IFC=1 makepkg --noconfirm --force
+  SKETCHYUP_PRIOR_CLI="$prior_release_cli" makepkg --noconfirm --force "${candidate_check[@]}"
 grep -qx "project(SketchyUp VERSION $package_version LANGUAGES CXX)" "$source_dir/CMakeLists.txt" || {
   echo "CMakeLists.txt in the source archive does not declare version $package_version." >&2
   exit 1
 }
-pacman -U --noconfirm "sketchyup-$prior_version-$prior_release-x86_64.pkg.tar.zst"
+pacman -U --noconfirm "$release_package"
 [[ $(pacman -Q sketchyup) == "sketchyup $prior_version-$prior_release" ]]
 pacman -Qkk sketchyup
-test -s /usr/share/doc/sketchyup/decisions/0029-native-mcp.md
-QT_QPA_PLATFORM=offscreen sketchyup --mcp-inspection-capabilities | jq -S . > /work/package/mcp-native-installed.json
-jq -S . /usr/share/doc/sketchyup/api/mcp-native-2026-07-28.json > /work/package/mcp-native-schema.json
-cmp /work/package/mcp-native-installed.json /work/package/mcp-native-schema.json
-test -s /usr/share/doc/sketchyup/decisions/0028-local-mcp.md
-sketchyup-cli --mcp-capabilities | jq -S . > /work/package/mcp-installed.json
-jq -S . /usr/share/doc/sketchyup/api/mcp-2026-07-28.json > /work/package/mcp-schema.json
-cmp /work/package/mcp-installed.json /work/package/mcp-schema.json
-test -s /usr/share/doc/sketchyup/decisions/0027-transaction-recipes.md
-sketchyup-cli --recipe-capabilities | jq -S . > /work/package/recipe-installed.json
-jq -S . /usr/share/doc/sketchyup/api/recipe-v1.json > /work/package/recipe-schema.json
-cmp /work/package/recipe-installed.json /work/package/recipe-schema.json
-test -s /usr/share/doc/sketchyup/decisions/0026-headless-session.md
-sketchyup-cli --session-capabilities | jq -S . > /work/package/headless-installed.json
-jq -S . /usr/share/doc/sketchyup/api/headless-session-v1.json > /work/package/headless-schema.json
-cmp /work/package/headless-installed.json /work/package/headless-schema.json
-test -s /usr/share/doc/sketchyup/api/transactions-v1.json
-test -s /usr/share/doc/sketchyup/decisions/0025-transaction-dispatch.md
-sketchyup-cli --capabilities | jq -S '.transactions' > /work/package/transactions-installed.json
-jq -S . /usr/share/doc/sketchyup/api/transactions-v1.json > /work/package/transactions-schema.json
-cmp /work/package/transactions-installed.json /work/package/transactions-schema.json
-test -s /usr/share/doc/sketchyup/api/inspection-v1.json
-test -s /usr/share/doc/sketchyup/api/inspection-session-v1.json
-test -s /usr/share/doc/sketchyup/decisions/0019-bounded-inspection.md
-sketchyup-cli --capabilities | jq -S '.inspection' > /work/package/inspection-installed.json
-jq -S . /usr/share/doc/sketchyup/api/inspection-v1.json > /work/package/inspection-schema.json
-cmp /work/package/inspection-installed.json /work/package/inspection-schema.json
-sketchyup-cli --capabilities | jq -S '.inspectionSession' > /work/package/session-installed.json
-jq -S . /usr/share/doc/sketchyup/api/inspection-session-v1.json > /work/package/session-schema.json
-cmp /work/package/session-installed.json /work/package/session-schema.json
-test -s /usr/share/doc/sketchyup/decisions/0021-desktop-inspection.md
-QT_QPA_PLATFORM=offscreen sketchyup --inspection-capabilities | jq -S . > /work/package/desktop-inspection-installed.json
-jq -S . /usr/share/doc/sketchyup/api/inspection-desktop-v1.json > /work/package/desktop-inspection-schema.json
-cmp /work/package/desktop-inspection-installed.json /work/package/desktop-inspection-schema.json
+if [[ -n $prior_release_cli ]]; then
+  cmp "$prior_release_cli" /usr/bin/sketchyup-cli
+fi
 desktop-file-validate /usr/share/applications/io.sketchyup.SketchyUp.desktop
 update-mime-database /usr/share/mime
 install -d -o builder -g builder /work/acceptance
@@ -211,6 +187,46 @@ jq -e --slurpfile expected /work/acceptance/expected.json \
 LAUNCH
 chmod +x /work/acceptance/launch.sh
 runuser -u builder -- env SKETCHYUP_SOURCE_DIR="$source_dir" xvfb-run -a /work/acceptance/launch.sh
+cp /work/acceptance/config/SketchyUp/SketchyUp.conf /work/acceptance/preferences-before-upgrade.conf
+cp '/work/acceptance/Room model.sketchyup' /work/acceptance/room-before-upgrade.sketchyup
+pacman -U --noconfirm "sketchyup-$package_version-$package_release-x86_64.pkg.tar.zst"
+pacman -Qkk sketchyup
+[[ $(pacman -Q sketchyup) == "sketchyup $package_version-$package_release" ]]
+desktop-file-validate /usr/share/applications/io.sketchyup.SketchyUp.desktop
+test -s /usr/share/doc/sketchyup/decisions/0029-native-mcp.md
+QT_QPA_PLATFORM=offscreen sketchyup --mcp-inspection-capabilities | jq -S . > /work/package/mcp-native-installed.json
+jq -S . /usr/share/doc/sketchyup/api/mcp-native-2026-07-28.json > /work/package/mcp-native-schema.json
+cmp /work/package/mcp-native-installed.json /work/package/mcp-native-schema.json
+test -s /usr/share/doc/sketchyup/decisions/0028-local-mcp.md
+sketchyup-cli --mcp-capabilities | jq -S . > /work/package/mcp-installed.json
+jq -S . /usr/share/doc/sketchyup/api/mcp-2026-07-28.json > /work/package/mcp-schema.json
+cmp /work/package/mcp-installed.json /work/package/mcp-schema.json
+test -s /usr/share/doc/sketchyup/decisions/0027-transaction-recipes.md
+sketchyup-cli --recipe-capabilities | jq -S . > /work/package/recipe-installed.json
+jq -S . /usr/share/doc/sketchyup/api/recipe-v1.json > /work/package/recipe-schema.json
+cmp /work/package/recipe-installed.json /work/package/recipe-schema.json
+test -s /usr/share/doc/sketchyup/decisions/0026-headless-session.md
+sketchyup-cli --session-capabilities | jq -S . > /work/package/headless-installed.json
+jq -S . /usr/share/doc/sketchyup/api/headless-session-v1.json > /work/package/headless-schema.json
+cmp /work/package/headless-installed.json /work/package/headless-schema.json
+test -s /usr/share/doc/sketchyup/api/transactions-v1.json
+test -s /usr/share/doc/sketchyup/decisions/0025-transaction-dispatch.md
+sketchyup-cli --capabilities | jq -S '.transactions' > /work/package/transactions-installed.json
+jq -S . /usr/share/doc/sketchyup/api/transactions-v1.json > /work/package/transactions-schema.json
+cmp /work/package/transactions-installed.json /work/package/transactions-schema.json
+test -s /usr/share/doc/sketchyup/api/inspection-v1.json
+test -s /usr/share/doc/sketchyup/api/inspection-session-v1.json
+test -s /usr/share/doc/sketchyup/decisions/0019-bounded-inspection.md
+sketchyup-cli --capabilities | jq -S '.inspection' > /work/package/inspection-installed.json
+jq -S . /usr/share/doc/sketchyup/api/inspection-v1.json > /work/package/inspection-schema.json
+cmp /work/package/inspection-installed.json /work/package/inspection-schema.json
+sketchyup-cli --capabilities | jq -S '.inspectionSession' > /work/package/session-installed.json
+jq -S . /usr/share/doc/sketchyup/api/inspection-session-v1.json > /work/package/session-schema.json
+cmp /work/package/session-installed.json /work/package/session-schema.json
+test -s /usr/share/doc/sketchyup/decisions/0021-desktop-inspection.md
+QT_QPA_PLATFORM=offscreen sketchyup --inspection-capabilities | jq -S . > /work/package/desktop-inspection-installed.json
+jq -S . /usr/share/doc/sketchyup/api/inspection-desktop-v1.json > /work/package/desktop-inspection-schema.json
+cmp /work/package/desktop-inspection-installed.json /work/package/desktop-inspection-schema.json
 runuser -u builder -- env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM \
   sketchyup-cli --recipe /usr/share/doc/sketchyup/examples/transaction-face-recipe.json \
   --new --output /work/acceptance/recipe.sketchyup --outcomes /work/acceptance/recipe-outcomes \
@@ -234,13 +250,6 @@ manifest = json.loads((root / 'manifest.json').read_text())
 assert manifest['revision'] == '2' and manifest['units'] == 'm'
 assert hashlib.sha256((root / 'scene.glb').read_bytes()).hexdigest() == manifest['scene']['sha256']
 PYGLB
-mv PKGBUILD.current PKGBUILD
-chown builder:builder PKGBUILD
-cp /work/acceptance/config/SketchyUp/SketchyUp.conf /work/acceptance/preferences-before-upgrade.conf
-runuser -u builder -- env CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" makepkg --noconfirm --force --nocheck
-pacman -U --noconfirm "sketchyup-$package_version-$package_release-x86_64.pkg.tar.zst"
-pacman -Qkk sketchyup
-[[ $(pacman -Q sketchyup) == "sketchyup $package_version-$package_release" ]]
 # ADR 0166 §6.1 (R094.f): the package installs the six configurable assemblies, built at
 # package build time from resources/assemblies, as component bundles the desktop reads.
 assemblies=(interior-door casement-window dining-table bookshelf base-cabinet straight-stair)
@@ -258,8 +267,11 @@ printf 'Installed %s configurable assemblies, byte-identical to a rebuild from t
 [[ $(runuser -u builder -- sketchyup-cli --version) == "sketchyup-cli $package_version" ]]
 if [[ -n $prior_release_cli ]]; then
   # The released CLI refuses, unchanged, every retained fixture newer than it reads, opens
-  # unchanged the newest save both versions read, and accepts a sheet-free document saved by it.
+  # unchanged a georeferenced save, and accepts a sheet-free save from the candidate.
   prior_reads=$("$prior_release_cli" --format-capabilities | jq -e '.readDocumentVersions | max')
+  if [[ $prior_version-$prior_release == 1.15.0-1 ]]; then
+    (( prior_reads >= 37 ))
+  fi
   install -d -o builder -g builder /work/acceptance/prior-release
   newer_fixtures=0
   for fixture in "$source_dir"/tests/fixtures/*.sketchyup; do
@@ -287,8 +299,7 @@ PYVERSION
     --output "$sheet_free" > /dev/null
   runuser -u builder -- "$prior_release_cli" --validate-native "$sheet_free" |
     jq -e --argjson reads "$prior_reads" '.valid and .documentVersion <= $reads' > /dev/null
-  # The downgrade window (ADR 0162, the 1.6.1 record): the newest shared schema, 35, is a
-  # georeferenced reference image. The released CLI must open that save unchanged.
+  # Preserve the schema-35 georeferenced reference-image regression.
   reference_save=/work/acceptance/prior-release/reference-geo.sketchyup
   runuser -u builder -- sketchyup-cli --import-reference-image "$source_dir/tests/fixtures/reference/north-up.png" \
     --reference-zone 30N --output "$reference_save" > /dev/null
@@ -297,10 +308,8 @@ PYVERSION
   cp "$reference_save" "$reference_save.before"
   runuser -u builder -- "$prior_release_cli" --validate-native "$reference_save" > /dev/null
   cmp "$reference_save" "$reference_save.before"
-  # The unique-geometry limit (R110, 1.7.0; 300,000 vertices in the released 1.9.0): a model of 153,000 unique
-  # vertices, which this package writes and the released 1.9.0 CLI must open and validate unchanged. It is made
-  # here, not committed: one face of 9,000 points (under the 10,000-vertex loop limit) and a linear copy array of
-  # its body, 17 bodies and 153,000 unique vertices. (1.6.1 refused this model at its 100,000-vertex limit; 1.7.0 and 1.8.0 do not.)
+  # The R110 unique-geometry regression uses 17 copies of a 9,000-point face
+  # to test reading a file with 153,000 unique vertices without modifying it.
   over_script=/work/acceptance/prior-release/over-unique-limit.json
   over_save=/work/acceptance/prior-release/over-unique-limit.sketchyup
   python - "$over_script" <<'PYOVER'
@@ -323,10 +332,9 @@ PYOVER
   cp "$over_save" "$over_save.before"
   runuser -u builder -- "$prior_release_cli" --validate-native "$over_save" > /dev/null
   cmp "$over_save" "$over_save.before"
-  printf '\nPrior release opened the 153,000-vertex model unchanged, within its 300,000-vertex unique limit.\n'
-  # The GLB export inside the released limits (R112, 1.8.0): a model of 153,034 visible faces, 17 placements of a
-  # 9,000-sided prism (9,002 faces each), which this package writes. The released 1.9.0 CLI opens it unchanged and
-  # exports it, since its visible-face cap is 600,000. It is made here, not committed.
+  printf '\nPrior release opened the 153,000-vertex model unchanged.\n'
+  # The R112 GLB regression checks that the released CLI opens and exports
+  # 17 placements of a 9,000-sided prism without modifying the source file.
   # One generator writes the test models below: "prism" places a 9,000-sided prism count times; "unique" makes a
   # 9,000-vertex face and copies its body count times.
   model_script=/work/acceptance/prior-release/prism-17.json
@@ -369,8 +377,8 @@ PYMODEL
   test -s /work/acceptance/prior-release/prism-17-glb/scene.glb
   cmp "$export_save" "$export_save.before"
   printf 'Prior release opened the 17-placement prism model unchanged and exported its GLB (598,212 triangles).\n'
-  # Both versions share the raised geometry limits. The 1.9 reader must
-  # refuse the two new document features without modifying either file.
+  # Check both wall schemas against the published reader. In particular, 1.15.0
+  # must open both while 1.9.0 must refuse them. Either outcome leaves the bytes intact.
   wall_save=/work/acceptance/prior-release/walls.sketchyup
   runuser -u builder -- sketchyup-cli --script "$source_dir/examples/wall-plan.json" \
     --output "$wall_save" > /dev/null
@@ -383,13 +391,20 @@ PYMODEL
     runuser -u builder -- sketchyup-cli --validate-native "$save" |
       jq -e --argjson v "$schema" '.valid and .documentVersion == $v' > /dev/null
     cp "$save" "$save.before"
-    rc=0
-    runuser -u builder -- "$prior_release_cli" --validate-native "$save" > /dev/null 2> "$save.stderr" || rc=$?
-    [[ $rc == 1 ]]
-    jq -e '.status == "failed" and (.error | length > 0)' "$save.stderr" > /dev/null
+    if (( schema <= prior_reads )); then
+      runuser -u builder -- "$prior_release_cli" --validate-native "$save" |
+        jq -e --argjson v "$schema" '.valid and .documentVersion == $v' > /dev/null
+      result=opened
+    else
+      rc=0
+      runuser -u builder -- "$prior_release_cli" --validate-native "$save" > /dev/null 2> "$save.stderr" || rc=$?
+      [[ $rc == 1 ]]
+      jq -e '.status == "failed" and (.error | length > 0)' "$save.stderr" > /dev/null
+      result=refused
+    fi
     cmp "$save" "$save.before"
+    printf 'Prior release %s schema %s unchanged.\n' "$result" "$schema"
   done
-  printf 'Released CLI refused wall schemas 36 and 37 unchanged.\n'
   check_shared_limits() {
     cp "$1" "$1.before"
     runuser -u builder -- "$prior_release_cli" --validate-native "$1" | jq -e '.valid' > /dev/null
@@ -482,6 +497,7 @@ PYMODEL
 fi
 runuser -u builder -- sketchyup-cli --input '/work/acceptance/Room model.sketchyup' > /work/acceptance/reopened.json
 cmp /work/acceptance/expected.json /work/acceptance/reopened.json
+cmp /work/acceptance/room-before-upgrade.sketchyup '/work/acceptance/Room model.sketchyup'
 runuser -u builder -- python "$source_dir/scripts/verify-installed-migrations.py" \
   --cli /usr/bin/sketchyup-cli \
   --fixtures "$source_dir/tests/fixtures" \

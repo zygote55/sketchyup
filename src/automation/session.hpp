@@ -35,7 +35,9 @@ class AutomationSession {
     friend class AssistantTask;
     friend class CompactDrafts;
     const Document &compactSnapshot(const QString &transactionId, int expectedVersion) const;
-    QJsonObject dispatch(const QJsonObject &request, InspectionSurface surface);
+    QJsonObject dispatch(const QJsonObject &request, InspectionSurface surface,
+                         InstanceEditPolicy instanceEdits =
+                             InstanceEditPolicy::AllowImplicitPromotion);
     QJsonObject compactOutcome(
         const QString &requestId, const QString &payloadHash,
         QJsonObject (TransactionCoordinator::*operation)(const QString &, const QString &));

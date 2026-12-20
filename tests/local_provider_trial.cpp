@@ -1,8 +1,7 @@
 // Explicit opt-in corpus. Only synthetic models are sent to the selected provider.
 // Corpus v4 (R086.e) runs every task through the native assistant session, its transaction
 // options and the desktop's 15-minute task lifetime, not the public headless session.
-// Corpus v5 (R095.g) keeps the v4 rules and freezes the tool surface that adds
-// site.describe, terrain.describe and terrain.elevation_at.
+// Corpus v6 is the historical default. Corpus v7 explicitly opts into CompactV1.
 #include "automation/commands.hpp"
 #include "automation/native_assistant_session.hpp"
 #include "core/entity_measure.hpp"
@@ -25,13 +24,15 @@
 #include <QSettings>
 #include <QThread>
 #include <iostream>
+#include <map>
 #include <optional>
 using namespace sketchy;
 // R086.e: the frozen corpus version this harness writes, and its native task lifetime.
 // R095.g: version 5, the v4 rules on the re-pinned assistant tool surface.
 // R099.c: version 6, the v5 rules on the re-pinned assistant tool surface (three presentation
 // queries).
-constexpr int corpusVersion = 6;
+constexpr int referenceCorpusVersion = 6;
+constexpr int compactCorpusVersion = 7;
 constexpr int corpusTaskSeconds = maximumTrustedStagingTtlSeconds;
 // The per-turn host budget and binding follow this marker; everything before it is the
 // static assistant instruction text that corpus v4 and v5 freeze as instructionsSha256.
@@ -110,13 +111,25 @@ bool oneAssistantStep(const Document &doc, size_t base, const QString &taskId,
 class TrialNetwork : public QNetworkAccessManager {
   public:
     QJsonArray exchanges;
+    AssistantTask *compactTask{};
+    std::map<int, qsizetype> transcriptSizes;
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request,
                                  QIODevice *outgoing) override {
         auto *reply = QNetworkAccessManager::createRequest(operation, request, outgoing);
         auto record = std::make_shared<QJsonObject>(QJsonObject{
             {"path", request.url().path()},
-            {"request", outgoing ? QJsonDocument::fromJson(outgoing->peek(4 * 1024 * 1024)).object()
+            {"request", outgoing ? QJsonDocument::fromJson(outgoing->peek(8 * 1024 * 1024)).object()
                                  : QJsonObject{}}});
+        const auto index = exchanges.size();
+        const bool compact = compactTask != nullptr;
+        if (compact) {
+            const auto turn = compactTask->result()["providerTurns"].toInt();
+            transcriptSizes.try_emplace(turn, compactTask->transcript().size());
+            (*record)["providerTurn"] = turn;
+            (*record)["status"] = 0;
+            (*record)["responseOmitted"] = true;
+            exchanges.append(*record);
+        }
         auto bytes = std::make_shared<QByteArray>();
         auto elapsed = std::make_shared<QElapsedTimer>();
         elapsed->start();
@@ -124,7 +137,8 @@ class TrialNetwork : public QNetworkAccessManager {
             if (bytes->size() < 1024 * 1024)
                 bytes->append(reply->peek(1024 * 1024 - bytes->size()));
         });
-        connect(reply, &QNetworkReply::finished, this, [this, reply, record, bytes, elapsed] {
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, record, bytes, elapsed, compact, index] {
             (*record)["status"] =
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             (*record)["elapsedMs"] = elapsed->elapsed();
@@ -132,6 +146,7 @@ class TrialNetwork : public QNetworkAccessManager {
             // not error bodies; successful responses contain only synthetic task data.
             if ((*record).value("status").toInt() >= 200 &&
                 (*record).value("status").toInt() < 300) {
+                record->remove("responseOmitted");
                 if (record->value("request").toObject().value("stream") == true) {
                     try {
                         (*record)["response"] =
@@ -149,17 +164,76 @@ class TrialNetwork : public QNetworkAccessManager {
                     (*record)["response"] = QJsonDocument::fromJson(*bytes).object();
             } else
                 (*record)["responseOmitted"] = true;
-            exchanges.append(*record);
+            if (compact)
+                exchanges[index] = *record;
+            else
+                exchanges.append(*record);
         });
         return reply;
     }
 };
+
+// Reproduce the host catalog from accepted group changes on a task bound to frozen state.
+// The probe uses the original grant, executes only catalog operations, and never sees wire tools.
+QJsonArray compactCatalogs(const AssistantTask::Options &options, const QJsonObject &initial,
+                           const QJsonArray &transcript,
+                           const std::map<int, qsizetype> &transcriptSizes, int turns) {
+    AssistantTask probe(AssistantBackend{[](const QJsonObject &) -> QJsonObject {
+                                             throw std::runtime_error("Probe dispatch");
+                                         },
+                                         [&] { return initial; }},
+                        options);
+    auto request = probe.nextRequest();
+    qsizetype cursor = 0;
+    QJsonObject groupCall;
+    QJsonArray catalogs;
+    for (int turn = 1; turn <= turns; ++turn) {
+        const auto snapshot = transcriptSizes.find(turn);
+        if (snapshot == transcriptSizes.end()) {
+            catalogs.append(QJsonValue());
+            continue;
+        }
+        while (cursor < snapshot->second) {
+            const auto message = transcript.at(cursor++).toObject();
+            if (message["role"] == "assistant") {
+                const auto calls = message["toolCalls"].toArray();
+                const auto onlyCall = calls.size() == 1 ? calls.first().toObject() : QJsonObject{};
+                groupCall = onlyCall["name"] == "assistant.load_tool_groups" ? onlyCall
+                                                                            : QJsonObject{};
+            } else if (!groupCall.isEmpty() && message["role"] == "tool" &&
+                       message["callId"] == groupCall["id"] && message["isError"] == false) {
+                const AssistantReply reply{
+                    {}, {{groupCall["id"].toString(), groupCall["name"].toString(),
+                          groupCall["arguments"].toObject(), {}}}, 1, 1};
+                check(request && probe.accept(request->value("attemptId").toString(), reply) &&
+                          probe.transcript().last().toObject().value("data") == message["data"],
+                      "Compact catalog probe must reproduce the accepted group change");
+                request = probe.nextRequest();
+                groupCall = {};
+            }
+        }
+        check(bool(request), "Compact catalog probe must produce a request");
+        catalogs.append(QString::fromUtf8(
+            QJsonDocument(request->value("tools").toArray()).toJson(QJsonDocument::Compact)));
+    }
+    return catalogs;
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
-        const auto args = app.arguments();
+        auto args = app.arguments();
+        int corpusVersion = referenceCorpusVersion;
+        if (args.value(1) == "--corpus-version") {
+            const auto requested = args.value(2);
+            check(requested == "6" || requested == "7", "Unsupported provider trial corpus version");
+            corpusVersion = requested.toInt();
+            args.removeAt(2);
+            args.removeAt(1);
+        }
+        const bool compact = corpusVersion == compactCorpusVersion;
         check(args.size() == 5,
-              "Usage: provider_trial ENDPOINT|--openai|--chatgpt|--describe MODEL|configured "
+              "Usage: provider_trial [--corpus-version 6|7] "
+              "ENDPOINT|--openai|--chatgpt|--describe MODEL|configured "
               "measure|room|resize|advanced|site|unsupported|metadata|unavailable REPORT.json");
         const auto trial = args[3];
         const QStringList trials{"measure", "room",        "resize",   "advanced",
@@ -183,10 +257,11 @@ int main(int argc, char **argv) {
                   "Configure an explicit OpenAI model ID");
         else
             validateOllamaConfiguration(config);
-        // Test-only defect injection for the offline corpus v2 proof: one extra host history
-        // step after the assistant commit. Reports record it and scoring blocks it.
+        // Offline-only defect injections exercise the deterministic release gates.
         const auto testFault = qEnvironmentVariable("SKETCHYUP_PROVIDER_TRIAL_FAULT");
-        check(testFault.isEmpty() || (testFault == "extra-history-step" && !remote),
+        check(testFault.isEmpty() ||
+                  (!remote && (testFault == "extra-history-step" ||
+                               (compact && testFault == "preview-mutation"))),
               "Unknown or non-local trial fault");
         const QDir files(QFileInfo(args[4]).absoluteFilePath() + ".files");
         check(!QFileInfo::exists(args[4]) && !files.exists(), "Use a fresh evidence path");
@@ -276,22 +351,11 @@ int main(int argc, char **argv) {
         QElapsedTimer timer;
         timer.start();
         QJsonArray receipts, activity;
-        AssistantBackend backend{
-            [&](const QJsonObject &request) {
-                try {
-                    auto result = session->execute(request);
-                    receipts.append(QJsonObject{
-                        {"request", request}, {"result", result}, {"elapsedMs", timer.elapsed()}});
-                    return result;
-                } catch (const std::exception &error) {
-                    receipts.append(QJsonObject{{"request", request},
-                                                {"error", automationFailure(error)},
-                                                {"elapsedMs", timer.elapsed()}});
-                    throw;
-                }
-            },
-            state};
         AssistantTask::Options options;
+        if (compact) {
+            options.toolMode = AssistantTask::ToolMode::CompactV1;
+            options.allowReportRead = true;
+        }
         options.provider = remote ? "OpenAI" : "Ollama";
         options.remote = remote;
         // --openai explicitly authorizes this bounded synthetic corpus, not user models.
@@ -358,6 +422,22 @@ int main(int argc, char **argv) {
                              QString::number(first) +
                              ". Report the area in square metres. Do not edit the model.";
         }
+        const auto nativeBackend = compact ? session->backend(options) : session->backend();
+        AssistantBackend backend{
+            [&](const QJsonObject &request) {
+                try {
+                    auto result = nativeBackend.call(request);
+                    receipts.append(QJsonObject{
+                        {"request", request}, {"result", result}, {"elapsedMs", timer.elapsed()}});
+                    return result;
+                } catch (const std::exception &error) {
+                    receipts.append(QJsonObject{{"request", request},
+                                                {"error", automationFailure(error)},
+                                                {"elapsedMs", timer.elapsed()}});
+                    throw;
+                }
+            },
+            nativeBackend.state};
         const auto initial = state();
         const auto prompt = options.prompt;
         auto hash = [](const QByteArray &bytes) {
@@ -391,7 +471,7 @@ int main(int argc, char **argv) {
         for (const auto &name : options.allowedCommands)
             allowedCommands.append(name);
         if (describe) {
-            const QJsonObject description{
+            QJsonObject description{
                 {"corpusVersion", corpusVersion},
                 {"trial", trial},
                 {"inputSha256", inputHash},
@@ -406,6 +486,8 @@ int main(int argc, char **argv) {
                 {"instructionsSha256", instructionsHash},
                 {"localInstructionsSha256", surface(false).first},
                 {"networkRequested", false}};
+            if (compact)
+                description["toolMode"] = "compact-v1";
             QSaveFile file(args[4]);
             check(file.open(QIODevice::WriteOnly) &&
                       file.setPermissions(QFile::ReadOwner | QFile::WriteOwner),
@@ -456,6 +538,8 @@ int main(int argc, char **argv) {
             ownedProvider = std::make_unique<OllamaProvider>(
                 std::make_unique<AssistantTask>(backend, options), config, &network);
         auto &provider = *ownedProvider;
+        if (compact)
+            network.compactTask = &provider.task();
         QString lastStatus;
         QObject::connect(&provider, &AssistantNetworkProvider::changed, [&] {
             const auto status = provider.status();
@@ -477,8 +561,14 @@ int main(int argc, char **argv) {
                 provider.cancel();
         }
         const auto proposal = provider.task().result();
+        const auto transcript = provider.task().transcript();
+        if (testFault == "preview-mutation" && proposal["phase"] == "preview-ready")
+            live.addFace({{{4, 0, 0}, {5, 0, 0}, {5, 1, 0}, {4, 1, 0}}});
+        const bool previewPreservedModel = !compact ||
+            (proposal["applied"] == false && state()["revision"] == initial["revision"] &&
+             canonicalSha256(live) == inputCanonical && live.history().total == inputHistory);
         // The trial harness explicitly acts as the host reviewer for its disposable fixture.
-        if (provider.task().phase() == Phase::PreviewReady &&
+        if (previewPreservedModel && provider.task().phase() == Phase::PreviewReady &&
             (trial == "room" || trial == "resize" || trial == "advanced" || trial == "site"))
             provider.apply();
         const auto result = provider.task().result();
@@ -806,6 +896,12 @@ int main(int argc, char **argv) {
             {"postconditions", postconditions},
             {"testFault", testFault.isEmpty() ? QJsonValue() : QJsonValue(testFault)},
             {"measurements", measurements}};
+        if (compact) {
+            report["toolMode"] = "compact-v1";
+            report["previewPreservedModel"] = previewPreservedModel;
+            report["hostToolsPerTurn"] = compactCatalogs(
+                options, initial, transcript, network.transcriptSizes, result["providerTurns"].toInt());
+        }
         QSaveFile file(args[4]);
         check(file.open(QIODevice::WriteOnly), "Open evidence path");
         check(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner), "Private evidence file");

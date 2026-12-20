@@ -120,9 +120,16 @@ QJsonObject OllamaConversation::request(const QJsonObject &source) {
     QJsonArray tools;
     for (auto value : source.value("tools").toArray()) {
         const auto entry = value.toObject();
-        const auto alias = "t" + QString::number(names_.size());
         const auto name = entry.value("name").toString();
-        require(!name.isEmpty() && !names_.values().contains(name), "Invalid tool catalog");
+        // Historical tool calls keep their wire names when groups are replaced.
+        // The legacy catalog is fixed, and its numbered aliases are pinned.
+        const auto alias = source.value("toolSurfaceVersion") == "compact-v1"
+                               ? QString(name).replace('.', '-')
+                               : "t" + QString::number(names_.size());
+        static const QRegularExpression validAlias("\\A[A-Za-z0-9_-]{1,64}\\z");
+        require(!name.isEmpty() && validAlias.match(alias).hasMatch() &&
+                    !names_.contains(alias) && !names_.values().contains(name),
+                "Invalid tool catalog");
         names_[alias] = name;
         tools.append(QJsonObject{
             {"type", "function"},

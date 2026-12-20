@@ -9,6 +9,7 @@
 //
 //   assistant_tool_surface_tests            check against the baseline
 //   assistant_tool_surface_tests --dump     print the current surfaces as a new baseline
+//   assistant_tool_surface_tests --dump-v7  print the candidate grouped surfaces separately
 //
 // Before R095.g the source compiled unchanged against v1.0.1, which is how the first
 // baseline was produced.
@@ -89,7 +90,11 @@ QJsonObject describe(const QJsonObject &request) {
     const auto tools = request["tools"].toArray();
     const auto bytes = compact(tools);
     // The ChatGPT-plan wire form the release corpus uses (R086.ca/R086.cb "serialized tools").
-    const auto wire = compact(OpenAiConversation(true).request(request)["tools"].toArray());
+    // Only serialize the schema projection. A fresh adapter has no transcript
+    // of the group-loading calls that led to this turn.
+    auto catalogRequest = request;
+    catalogRequest.remove("messages");
+    const auto wire = compact(OpenAiConversation(true).request(catalogRequest)["tools"].toArray());
     QJsonArray names;
     for (const auto &tool : tools)
         names.append(tool.toObject()["name"]);
@@ -116,6 +121,61 @@ void discriminators(const QJsonValue &value, QStringList &out) {
             out.append(it.value().toObject()["const"].toString());
         discriminators(it.value(), out);
     }
+}
+// Capture the tools actually serialized on each turn, including replacement of
+// previously loaded groups. Keep the six legacy surfaces independently pinned.
+QJsonObject groupedSurfaces() {
+    AssistantTask::Options options;
+    options.prompt = "Grouped tool surface fixture.";
+    options.provider = "OpenAI";
+    options.model = "tool-surface-fixture";
+    options.toolMode = AssistantTask::ToolMode::CompactV1;
+    options.clarificationAvailable = true;
+    options.allowedCommands = surfaces().back().commands;
+    options.allowedCommands.append("component_parameter.override");
+    options.allowReportRead = options.allowPlacementParameterOverrides = true;
+    AssistantTask task(
+        AssistantBackend{[](const QJsonObject &) -> QJsonObject {
+                             throw std::runtime_error("Group loading reached the document");
+                         },
+                         [] {
+                             return QJsonObject{{"documentId", "tool-surface-document"},
+                                                {"revision", "1"}};
+                         }},
+        options);
+    QJsonObject pins;
+    auto request = task.nextRequest();
+    check(bool(request), "Grouped first request");
+    const auto core = describe(*request);
+    pins["core"] = core;
+    const QStringList groups{"appearance", "assembly", "components", "geometry", "measurements",
+                             "model", "parameters", "presentation", "quantities", "site"};
+    for (const auto &group : groups) {
+        AssistantReply reply;
+        reply.calls.push_back({"load-" + group, "assistant.load_tool_groups",
+                               QJsonObject{{"groups", QJsonArray{group}}}});
+        reply.inputTokens = reply.outputTokens = 1;
+        check(task.accept(request->value("attemptId").toString(), reply), "Load grouped tools");
+        request = task.nextRequest();
+        check(bool(request), "Next grouped request for " + group.toStdString());
+        const auto message = request->value("messages").toArray().last().toObject();
+        check(!message["isError"].toBool(), "Unavailable tool group " + group.toStdString());
+        const auto current = describe(*request);
+        check(current != core, "Group adds tools or command schemas");
+        QStringList names;
+        discriminators(request->value("tools"), names);
+        for (const auto &name : names)
+            check(name != "transaction.commit" && name != "document.save" &&
+                      !name.startsWith("catalog.") && !name.startsWith("report.schedule") &&
+                      !name.startsWith("wall.") && !name.startsWith("layout.") &&
+                      !name.startsWith("drawing_") && name != "assert.clearance" &&
+                      (!name.startsWith("component_parameter.") ||
+                       (name == "component_parameter.override" && group == "parameters")) &&
+                      (name != "report.run" || group == "quantities"),
+                  "Unexpected grant in group " + group.toStdString() + " for " + name.toStdString());
+        pins[group] = current;
+    }
+    return pins;
 }
 bool isDrawing(const QString &name) { return name.startsWith("drawing_"); }
 // ADR 0168 decision 10: the only site and terrain names the assistant sees.
@@ -246,6 +306,10 @@ void testSharedDispatch() {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
+        if (argc == 2 && QByteArray(argv[1]) == "--dump-v7") {
+            std::cout << QJsonDocument(groupedSurfaces()).toJson().constData();
+            return 0;
+        }
         if (argc == 2 && QByteArray(argv[1]) == "--dump") {
             QJsonObject result;
             for (const auto &surface : surfaces())
@@ -264,6 +328,10 @@ int main(int argc, char **argv) {
             }
             return 0;
         }
+        QFile grouped(SOURCE_DIR "/tests/assistant-tool-surface-v7.json");
+        check(grouped.open(QIODevice::ReadOnly), "Read grouped assistant pins");
+        check(groupedSurfaces() == QJsonDocument::fromJson(grouped.readAll()).object(),
+              "Grouped provider tools changed. Review --dump-v7 and the candidate corpus.");
         QFile file(SOURCE_DIR "/tests/assistant-tool-surface-baseline.json");
         check(file.open(QIODevice::ReadOnly), "Read the assistant tool-surface baseline");
         const auto baseline = QJsonDocument::fromJson(file.readAll()).object();

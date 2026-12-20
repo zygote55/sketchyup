@@ -435,8 +435,8 @@ fonts.
 **Limits.** Formulas are one-way: editing geometry never changes a parameter, and a
 formula reads only its own definition's parameters. SketchUp Dynamic Components are not
 converted into parameters; their attributes are read as read-only properties of a `.skp` import (see
-[Importing .skp files](#importing-skp-files)). The in-app assistant cannot change component parameters; MCP
-clients and the transaction APIs can (`component_parameter.*` operations and
+[Importing .skp files](#importing-skp-files)). In 1.16 the [assistant](#use-the-assistant) can preview a parameter override
+for one placement. MCP clients and the transaction APIs also support definition editing (`component_parameter.*` operations and
 `component_parameters.*` queries in the [tool reference](TOOL_REFERENCE.md)).
 
 **Files with parameters and older releases.** A model with no configurable component is
@@ -458,6 +458,20 @@ experimental and is not a 1.0 requirement ([provider scope](decisions/0160-provi
 Choose an explicit model from the configured connection. Credential setup uses the OS
 credential facility; ordinary modeling and saving work without a provider.
 
+**New in the 1.16 development build.** The assistant can request counts,
+areas and solid volumes from the model or a private preview. Upgrading
+from 1.15 requires a new OpenAI consent decision. The provider may receive
+quantities even when you have no selection attached. Loading a tool group
+does not grant permission to delete objects or edit shared definitions.
+
+For a configurable component, check **Preview one placement override**
+before sending. Parameter values may go to the provider. Identify the
+placement in your request, for example “Change the cabinet farther east
+to three shelves and leave the other cabinet alone.” Check the proposed
+values and both placements. This permission lasts for one request and
+always requires **Apply**, even if you selected **Apply directly**.
+**Discard** leaves the model unchanged. You can undo an applied change.
+
 Review the context disclosure before sending a model. **Preview first** shows
 proposed changes and host-measured information. Check the target objects and
 dimensions, then Apply or Discard. Applying is one undoable edit. A manual edit
@@ -466,9 +480,8 @@ before further editing or saving.
 
 Model prose is not the measurement oracle. The [agent guide](AI_MODELING.md),
 [tool reference](TOOL_REFERENCE.md) and [frozen provider corpus](https://github.com/zygote55/sketchyup/blob/6a5a7d1cd43df585bf940facf83b08f138e1f1a9/docs/verification/R086a-frozen-provider-corpus.md)
-describe the supported commands and evaluation boundary. The assistant does not work
-with drawing sheets or component parameters in 1.15.0. Use the sheet and component
-parameter operations in the tool reference through MCP or the transaction APIs. The retained local
+describe the supported commands and evaluation boundary. Use the sheet editor for drawing sheets and Entity info for definition
+defaults. The built-in assistant cannot publish files or change schedules. The retained local
 CPU profile is experimental, with no quality guarantee, automatic model download
 or cloud fallback.
 
@@ -1323,8 +1336,8 @@ of decimals) and `--format csv` or `json`. `--report OUT.csv --schedule NAME` ru
 manage them. The command line never changes the model and never replaces a file.
 
 **What is not counted.** Sheets, views and items are listed in the file's metadata, not in any total. The
-in-app assistant cannot run reports or schedules. Quantities, reports and schedules are in the 1.4.0 group, released only through the M10 gate
-declaration; the [support matrix](SUPPORT_MATRIX.md#exchange-boundaries) gives the claimed limits.
+1.16 assistant can read ordinary report results. Use Quantities for architectural
+metrics and saved schedules. See the [support matrix](SUPPORT_MATRIX.md#exchange-boundaries) for limits.
 
 ## Presentation batches
 

@@ -1,7 +1,9 @@
 #include "automation/native_assistant_session.hpp"
 #include "automation/inspection_validation.hpp"
+#include "automation/native_assistant_grant.hpp"
 #include <QJsonDocument>
 #include <QScopeGuard>
+#include <utility>
 namespace sketchy {
 namespace {
 [[noreturn]] void fail(const char *code, const char *message) {
@@ -13,6 +15,28 @@ TransactionDispatcher::Limits draftLimits(const TransactionCoordinator::Options 
     return limits;
 }
 } // namespace
+using assistant_detail::NativeAssistantGrant;
+
+struct NativeAssistantSession::TaskGrant {
+    TaskGrant(const AssistantTask::Options &options, const Document &document,
+              const Selection *selection)
+        : policy(options, document, selection) {}
+
+    NativeAssistantGrant policy;
+    QString draft, sealedDraft, requestId, payloadHash, retiredDraft;
+    std::optional<InspectionError> retirement;
+    QJsonObject abortReceipt;
+
+    void retire(const InspectionError &error, const QJsonObject &receipt) {
+        retiredDraft = std::exchange(draft, {});
+        const bool unsealed = retiredDraft != sealedDraft;
+        retirement = assistant_detail::retiredNativeDraft(error, retiredDraft, unsealed);
+        if (unsealed)
+            policy.releaseOverride(retiredDraft);
+        abortReceipt = receipt;
+    }
+};
+
 TransactionCoordinator::Options nativeAssistantTransactionOptions() {
     TransactionCoordinator::Options options;
     options.staging.maximumTtlSeconds = maximumTrustedStagingTtlSeconds;
@@ -92,6 +116,12 @@ AssistantBackend NativeAssistantSession::backend() {
     return {[this](const QJsonObject &request) { return execute(request); },
             [this] { return state(); }};
 }
+AssistantBackend NativeAssistantSession::backend(const AssistantTask::Options &options) {
+    checkScope();
+    auto grant = std::make_shared<TaskGrant>(options, document_, selection_);
+    return {[this, grant](const QJsonObject &request) { return execute(request, grant.get()); },
+            [this] { return state(); }};
+}
 QJsonObject NativeAssistantSession::state() const {
     checkScope();
     return {{"apiVersion", 1},
@@ -109,6 +139,9 @@ bool NativeAssistantSession::uncertain() const {
     return actor_.uncertain();
 }
 QJsonObject NativeAssistantSession::execute(const QJsonObject &request) {
+    return execute(request, nullptr);
+}
+QJsonObject NativeAssistantSession::execute(const QJsonObject &request, TaskGrant *grant) {
     checkScope();
     if (active_)
         fail("REENTRANT_TRANSACTION", "Native assistant dispatch cannot reenter itself");
@@ -120,28 +153,60 @@ QJsonObject NativeAssistantSession::execute(const QJsonObject &request) {
     checkAutomationDepth(bytes);
     if (request.contains("query") == request.contains("operation"))
         fail("INVALID_REQUEST", "Use exactly one native request discriminator");
-    if (request["query"] == clearanceInspectionQuery ||
-        (request["operation"] == "transaction.inspect" &&
-         request["request"].toObject()["query"] == clearanceInspectionQuery))
-        fail("UNSUPPORTED_CAPABILITY", "Clearance is outside the assistant inspection surface");
-    if (request.contains("query"))
-        return inspection_.execute(document_, request, selection_);
+    auto *policy = grant ? &grant->policy : nullptr;
+    if (request.contains("query")) {
+        NativeAssistantGrant::authorizeQuery(policy, request, false);
+        return inspection_.execute(document_, request,
+                                   NativeAssistantGrant::querySelection(policy, request, selection_));
+    }
     const auto operation = request.value("operation").toString();
     if (!operation.startsWith("transaction."))
         fail("UNSUPPORTED_CAPABILITY",
              "Native assistant does not expose file or process operations");
+    if (request["apiVersion"] != 1)
+        fail("UNSUPPORTED_VERSION", "Transactions require API version 1");
     if (busy_ && busy_() && operation != "transaction.abort" && operation != "transaction.cancel" &&
         operation != "transaction.status" && operation != "transaction.reconcile")
         fail("EDITOR_BUSY",
              "Finish the current modeling gesture before staging or applying changes");
-    if (operation == "transaction.commit") {
-        // Validate before a native lock check can retire a sealed request.
-        for (const auto &entry : transactionCatalog())
-            if (entry.toObject().value("name") == operation)
+    if (grant) {
+        if (request.contains("transactionId") &&
+            (grant->draft.isEmpty() || request["transactionId"] != grant->draft)) {
+            if (!grant->retiredDraft.isEmpty() && request["transactionId"] == grant->retiredDraft &&
+                request["documentId"] == QString::fromStdString(document_.identity())) {
+                if (operation == "transaction.abort" && !grant->abortReceipt.isEmpty())
+                    return grant->abortReceipt;
+                throw *grant->retirement;
+            }
+            fail("TRANSACTION_UNAVAILABLE", "Native request targets another task's draft");
+        }
+        if (operation == "transaction.begin" &&
+            (!grant->draft.isEmpty() || !grant->sealedDraft.isEmpty()))
+            fail("STAGE_LIMIT", "A native assistant task owns at most one draft");
+        if ((operation == "transaction.commit" || operation == "transaction.cancel" ||
+             operation == "transaction.status") &&
+            (grant->requestId.isEmpty() || request["requestId"] != grant->requestId ||
+             request["payloadHash"] != grant->payloadHash))
+            fail("TRANSACTION_UNAVAILABLE", "Native request requires this task's reviewed proposal");
+    }
+    if (operation == "transaction.inspect")
+        NativeAssistantGrant::authorizeQuery(policy, request["request"].toObject(), true);
+    const auto draftId = request["transactionId"].toString();
+    const bool ownsDraft = grant && !draftId.isEmpty() && draftId == grant->draft;
+    const auto validateDraftRequest = [&] {
+        static const auto catalog = transactionCatalog();
+        for (const auto &entry : catalog)
+            if (entry.toObject().value("name") == operation) {
                 inspection_detail::validateParameters(
                     request, entry.toObject().value("parameters").toObject());
-        if (request.value("documentId") != QString::fromStdString(document_.identity()))
-            fail("WRONG_DOCUMENT", "Native commit targets another document");
+                if (request["documentId"] != QString::fromStdString(document_.identity()))
+                    fail("WRONG_DOCUMENT", "Native transaction targets another document");
+                return;
+            }
+        fail("UNSUPPORTED_CAPABILITY", "The native assistant exposes registered transactions");
+    };
+    if (operation == "transaction.commit") {
+        validateDraftRequest();
         const auto id = request.value("requestId").toString();
         const auto hash = request.value("payloadHash").toString();
         if (actor_.status(id, hash).value("status") == "pending") {
@@ -154,16 +219,87 @@ QJsonObject NativeAssistantSession::execute(const QJsonObject &request) {
             }
         }
     }
-    auto result = transactions_.execute(request);
+    const auto dispatch = [this, policy](const QJsonObject &call) {
+        return transactions_.execute(
+            call, InspectionSurface::Shared,
+            policy && policy->compact() ? InstanceEditPolicy::RejectImplicitPromotion
+                                      : InstanceEditPolicy::AllowImplicitPromotion);
+    };
+    const QJsonObject abort{{"apiVersion", 1}, {"operation", "transaction.abort"},
+                            {"documentId", request["documentId"]}, {"transactionId", draftId}};
+    const QJsonObject retiredReceipt{{"status", "aborted"}, {"transactionId", draftId}};
+    const auto guardedDispatch = [&](const QJsonObject &call) {
+        if (ownsDraft && call == request) {
+            validateDraftRequest();
+            const auto &draft = transactions_.get(draftId);
+            if (draft.stage && operation != "transaction.abort") {
+                try {
+                    validatePolicy(*draft.stage->proposal(document_, draft.stageId, false));
+                } catch (const InspectionError &error) {
+                    if (error.code() == "LOCKED_ENTITY") {
+                        transactions_.retire(draftId);
+                        grant->retire(error, retiredReceipt);
+                        throw *grant->retirement;
+                    }
+                    throw;
+                }
+            }
+        }
+        return dispatch(call);
+    };
+    QJsonObject result;
+    try {
+        result = operation == "transaction.apply"
+                     ? NativeAssistantGrant::apply(policy, request, guardedDispatch)
+                     : guardedDispatch(request);
+    } catch (const InspectionError &error) {
+        if (ownsDraft && grant->draft == draftId) {
+            const auto found = transactions_.drafts_.find(draftId);
+            if (found != transactions_.drafts_.end() && !found->second.sealed.isEmpty())
+                grant->sealedDraft = draftId;
+            if (error.code() == "TRANSACTION_EXPIRED" ||
+                (found == transactions_.drafts_.end() &&
+                 (error.code() == "TRANSACTION_UNAVAILABLE" || error.code() == "STALE_REVISION"))) {
+                // An expiry during preparation can leave the private stage in the dispatcher.
+                transactions_.retire(draftId);
+                const auto retirement = error.code() == "TRANSACTION_UNAVAILABLE"
+                                            ? InspectionError("TRANSACTION_EXPIRED",
+                                                              "The native draft has retired")
+                                            : error;
+                grant->retire(retirement, retiredReceipt);
+                throw *grant->retirement;
+            }
+        }
+        throw;
+    }
+    if (grant && operation == "transaction.begin")
+        grant->draft = result["transactionId"].toString();
+    if (ownsDraft && operation == "transaction.abort" && result["status"] == "aborted")
+        grant->retire(InspectionError("TRANSACTION_EXPIRED", "The native draft was aborted"), result);
     if (operation == "transaction.preview") {
-        const auto id = result.value("requestId").toString();
-        const auto hash = result.value("payloadHash").toString();
+        const auto id = result["requestId"].toString();
+        const auto hash = result["payloadHash"].toString();
+        if (ownsDraft)
+            grant->sealedDraft = draftId;
         try {
             validatePolicy(*actor_.previewEdit(id, hash));
         } catch (const InspectionError &error) {
-            if (error.code() == "LOCKED_ENTITY")
-                actor_.cancel(id, hash);
+            if (error.code() == "LOCKED_ENTITY") {
+                if (!grant) {
+                    actor_.cancel(id, hash);
+                    throw;
+                }
+                const auto receipt = dispatch(abort);
+                if (receipt["status"] != "aborted")
+                    fail("OUTCOME_UNKNOWN", "Native lock cleanup did not confirm an abort");
+                grant->retire(error, receipt);
+                throw *grant->retirement;
+            }
             throw;
+        }
+        if (grant) {
+            grant->requestId = id;
+            grant->payloadHash = hash;
         }
     }
     return result;
@@ -189,6 +325,10 @@ void validateNativeAssistantEdit(const Document &document_, const Selection *sel
     Edit metadata;
     appendSceneMetadataChanges(metadata, document_, after);
     auto affected = hostedEditingContexts(metadata);
+    for (const auto &change : metadata.instances)
+        if (change.before && change.after && change.before->overrides != change.after->overrides &&
+            selection_->locked(document_, change.root))
+            fail("LOCKED_ENTITY", "The proposed parameter override affects a locked placement");
     for (const auto &change : metadata.definitions)
         if (change.before && change.after && change.before->glue != change.after->glue)
             for (const auto &[root, instance] : document_.instances())

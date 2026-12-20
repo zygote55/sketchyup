@@ -1,4 +1,5 @@
 #pragma once
+#include "automation/commands.hpp"
 #include "automation/inspection.hpp"
 #include <chrono>
 #include <functional>
@@ -23,7 +24,9 @@ class StagingSession {
     explicit StagingSession(Limits limits, Now now = Clock::now);
     QJsonObject prepare(const Document &live, const QJsonObject &batch, int ttlSeconds = 60,
                         InspectionSurface surface = InspectionSurface::Shared,
-                        CompactPreparation *compact = nullptr);
+                        CompactPreparation *compact = nullptr,
+                        InstanceEditPolicy instanceEdits =
+                            InstanceEditPolicy::AllowImplicitPromotion);
     void checkProposal(const Document &live, const QString &stageId) const;
     QJsonObject describe(const Document &live, const QString &stageId, bool pruneExpired = true);
     QJsonObject changes(const Document &live, const QString &stageId, size_t offset = 0,

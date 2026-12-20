@@ -1,5 +1,7 @@
 #include "automation/native_proposal.hpp"
 #include "automation/native_assistant_session.hpp"
+#include "automation/commands.hpp"
+#include "core/components.hpp"
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QTimeZone>
@@ -265,6 +267,233 @@ void embeddedRetirementReplay() {
           "An embedded volatile abort is harmless after host expiry drops the draft.");
 }
 
+void embeddedGrant() {
+    Fixture f;
+    const auto face = f.doc.addFace({{{0, 0, 0}, {2, 0, 0}, {2, 3, 0}, {0, 3, 0}}});
+    const auto placed = createComponent(f.doc, face, "Embedded grant fixture");
+    const auto body = QString::number(placed.instance);
+    executeBatch(f.doc,
+                 {{"apiVersion", 1},
+                  {"documentId", f.documentId()},
+                  {"expectedRevision", QString::number(f.doc.revision())},
+                  {"commands", QJsonArray{QJsonObject{{"command", "component_parameter.define"},
+                                                     {"definition", QString::number(placed.definition)},
+                                                     {"name", "width"},
+                                                     {"label", "Width"},
+                                                     {"type", "length"},
+                                                     {"mode", "input"},
+                                                     {"expression", "1 m"}}}}});
+    const auto revision = f.doc.revision();
+    const auto send = [&](const AssistantBackend &backend, const char *operation, QJsonObject fields) {
+        fields["apiVersion"] = 1;
+        fields["operation"] = operation;
+        fields["documentId"] = f.documentId();
+        return backend.call(fields);
+    };
+    const auto query = [&](const char *name, QJsonObject fields) {
+        fields["apiVersion"] = 1;
+        fields["query"] = name;
+        fields["documentId"] = f.documentId();
+        fields["expectedRevision"] = QString::number(revision);
+        return fields;
+    };
+    const QJsonObject begin{{"expectedRevision", QString::number(revision)}, {"ttlSeconds", 2}};
+    const auto report = query("report.run", {{"request", QJsonObject{{"metrics", "all"}}}});
+    const auto values = query("component_parameters.values", {{"body", body}});
+    const QJsonObject override{{"command", "component_parameter.override"},
+                               {"body", body},
+                               {"values", QJsonObject{{"width", 1.2}}}};
+    const auto append = [&](QJsonValue id, const char *operationId, int version, QJsonArray commands) {
+        return QJsonObject{{"transactionId", id}, {"operationId", operationId},
+                           {"expectedVersion", version}, {"commands", commands}};
+    };
+
+    AssistantTask::Options options;
+    options.toolMode = AssistantTask::ToolMode::CompactV1;
+    options.allowedCommands = {"component_parameter.override", "component_parameter.promote",
+                               "component.edit_instance", "geometry.face", "geometry.translate"};
+    f.host.reserveEmbedded();
+    const auto denied = f.host.embeddedBackend(options);
+    refuses([&] { denied.call(report); }, "UNSUPPORTED_CAPABILITY");
+    refuses([&] { denied.call(values); }, "UNSUPPORTED_CAPABILITY");
+    const auto deniedId = send(denied, "transaction.begin", begin).value("transactionId");
+    refuses([&] { send(denied, "transaction.apply", append(deniedId, "denied", 0, {override})); },
+            "UNSUPPORTED_CAPABILITY");
+    f.host.releaseEmbedded();
+
+    options.allowReportRead = true;
+    options.allowPlacementParameterOverrides = true;
+    options.reportSelectionBound = true;
+    f.selection.apply(f.doc, {{placed.instance, SelectionKind::Body, 0}}, SelectionMode::Replace);
+    f.host.reserveEmbedded();
+    const auto backend = f.host.embeddedBackend(options);
+    const auto selectionReport = query(
+        "report.run", {{"request", QJsonObject{{"filters", QJsonObject{{"selection", true}}}}}});
+    const auto selected = inspectDocument(f.doc, selectionReport, &f.selection).value("data");
+    f.selection.apply(f.doc, {}, SelectionMode::Replace);
+    check(backend.call(report)["data"] == inspectDocument(f.doc, report)["data"] &&
+              backend.call(selectionReport)["data"] == selected &&
+              backend.call(values)["data"].toObject()["values"].toArray().size() == 1,
+          "The embedded grant uses the report engine and captures its bound selection.");
+    refuses([&] {
+        backend.call(query("report.run", {{"request", QJsonObject{{"architecture", QJsonObject{}}}}}));
+    }, "UNSUPPORTED_CAPABILITY");
+
+    const auto expiredId = send(backend, "transaction.begin", begin).value("transactionId");
+    f.monotonic += 3s;
+    f.host.maintain();
+    const auto retired = [&](const char *code, QJsonValue id, int version, bool unsealed = true) {
+        try {
+            send(backend, "transaction.preview", {{"transactionId", id}, {"expectedVersion", version}});
+        } catch (const InspectionError &error) {
+            check(error.code() == code && error.details()["draftRetired"] == true &&
+                      error.details()["transactionId"] == id &&
+                      error.details()["unsealedDraft"].toBool() == unsealed,
+                  "Rejected embedded preview identifies the exact draft and seal state.");
+            return;
+        }
+        throw std::runtime_error("Expected the embedded draft to retire.");
+    };
+    retired("TRANSACTION_EXPIRED", expiredId, 0);
+    retired("TRANSACTION_EXPIRED", expiredId, 0);
+    QJsonObject abort{{"transactionId", expiredId}};
+    check(send(backend, "transaction.abort", abort) == send(backend, "transaction.abort", abort),
+          "A lost abort reply can be recovered after host-first retirement.");
+    const auto external = f.begin();
+    refuses([&] { send(backend, "transaction.begin", begin); }, "PROPOSAL_BUSY");
+    f.host.discardDraft(f.client, f.handle(external));
+    const auto draft = send(backend, "transaction.begin", begin).value("transactionId");
+    check(draft != expiredId, "The same embedded grant can start a new draft after expiry.");
+
+    refuses([&] {
+        send(backend, "transaction.apply",
+             append(draft, "promote", 0, {QJsonObject{{"command", "component_parameter.promote"},
+                                                    {"body", body}}}));
+    }, "UNSUPPORTED_CAPABILITY");
+    const auto member = f.doc.instances().at(placed.instance)->members.rbegin()->second;
+    const QJsonObject translate{{"command", "geometry.translate"},
+                                {"body", QString::number(member)},
+                                {"delta", QJsonArray{.1, 0, 0}}};
+    refuses([&] {
+        send(backend, "transaction.apply",
+             append(draft, "implicit-promotion", 0,
+                    {QJsonObject{{"command", "component.edit_instance"}, {"body", body},
+                                 {"commands", QJsonArray{translate}}}}));
+    }, "UNSUPPORTED_CAPABILITY");
+    const auto write = append(draft, "override", 0, {override});
+    send(backend, "transaction.apply", write);
+    check(send(backend, "transaction.apply", write)["replayed"] == true,
+          "The same embedded append can be replayed after a lost reply.");
+    refuses([&] {
+        send(backend, "transaction.apply", append(draft, "another-override", 1, {override}));
+    }, "UNSUPPORTED_CAPABILITY");
+    refuses([&] {
+        send(backend, "transaction.inspect", {{"transactionId", draft}, {"request", selectionReport}});
+    }, "UNSUPPORTED_CAPABILITY");
+    f.selection.lock(f.doc, placed.instance, true);
+    f.host.maintain();
+    retired("LOCKED_ENTITY", draft, 1);
+    retired("LOCKED_ENTITY", draft, 1);
+    check(f.doc.revision() == revision && !f.host.review(),
+          "The host retires a locked placement override before review.");
+    f.selection.lock(f.doc, placed.instance, false);
+
+    const auto retry = send(backend, "transaction.begin", begin).value("transactionId");
+    check(send(backend, "transaction.apply",
+               append(retry, "another-draft", 0, {override}))["currentVersion"] == 1,
+          "Confirmed retirement releases the override for a replacement draft.");
+    send(backend, "transaction.apply",
+         append(retry, "face", 1, {compactCommandDescription("geometry.face")["example"]}));
+    const QJsonObject preview{{"transactionId", retry}, {"expectedVersion", 2}};
+    const auto sealed = send(backend, "transaction.preview", preview);
+    check(send(backend, "transaction.preview", preview)["requestId"] == sealed["requestId"],
+          "An exact retry after a lost embedded preview reply preserves its review identity.");
+    const auto review = f.host.embeddedReview();
+    check(review && review->edit && review->pair.payloadHash == sealed["payloadHash"] &&
+              f.doc.revision() == revision, "The embedded backend still supplies a private host preview.");
+    f.monotonic += 3s;
+    f.host.maintain();
+    const QJsonObject pair{{"requestId", sealed["requestId"]}, {"payloadHash", sealed["payloadHash"]}};
+    auto wrong = pair;
+    wrong["payloadHash"] = QString(64, '0');
+    refuses([&] { send(backend, "transaction.commit", wrong); }, "INVALID_HANDLE");
+    retired("TRANSACTION_EXPIRED", retry, 2, false);
+    refuses([&] { send(backend, "transaction.begin", begin); }, "STAGE_LIMIT");
+    check(send(backend, "transaction.commit", pair)["status"] == "aborted" &&
+              send(backend, "transaction.status", pair)["status"] == "aborted" &&
+              f.doc.revision() == revision,
+          "Only the exact pair replays the terminal outcome after host-first review retirement.");
+    f.host.releaseEmbedded();
+
+    // Promote was explicitly injected above to exercise backend denial.
+    options.allowedCommands.removeAll("component_parameter.promote");
+    options.prompt = "Adjust the placement width.";
+    options.provider = "offline";
+    options.model = "fixture";
+    for (const auto &[entry, hostFirst] :
+         {std::pair{"transaction.inspect", false}, std::pair{"transaction.inspect", true},
+          std::pair{"transaction.describe", false}, std::pair{"transaction.diff", false},
+          std::pair{"transaction.apply", false}}) {
+        f.host.reserveEmbedded();
+        const auto taskBackend = f.host.embeddedBackend(options);
+        AssistantTask task(taskBackend, options, [&] { return f.monotonic; });
+        int callId{};
+        const auto call = [&](const char *name, QJsonObject fields, const char *error = nullptr) {
+            if (QString(name).startsWith("transaction.")) {
+                fields["apiVersion"] = 1;
+                fields["operation"] = name;
+                fields["documentId"] = f.documentId();
+            }
+            const auto request = task.nextRequest();
+            check(request.has_value(), "Expected the embedded task to request a provider turn.");
+            AssistantReply reply;
+            reply.calls.push_back({QString::number(++callId), name, fields});
+            check(task.accept(request->value("attemptId").toString(), reply),
+                  "Expected the embedded task to accept its provider reply.");
+            const auto receipt = task.transcript().last().toObject();
+            check(receipt["isError"].toBool() == bool(error), "Unexpected embedded tool outcome.");
+            const auto data = receipt["data"].toObject();
+            if (error)
+                check(data["code"] == error, "Unexpected embedded tool error.");
+            return data;
+        };
+        call("assistant.load_tool_groups", {{"groups", QJsonArray{"parameters", "geometry"}}});
+        const auto first = call("transaction.begin", begin).value("transactionId");
+        const auto original = append(first, "original", 0, {override});
+        const auto staged = call("transaction.apply", original);
+        check(staged["currentVersion"] == 1, "Placement override stages before the lock.");
+        f.selection.lock(f.doc, placed.instance, true);
+        if (hostFirst)
+            f.host.maintain();
+        auto wrongHandle = call("transaction.describe",
+                                {{"transactionId", "11234567-0123-0123-0123-456789abcdef"}},
+                                "TRANSACTION_UNAVAILABLE");
+        check(wrongHandle["details"].toObject().isEmpty(), "A wrong handle carries no retirement.");
+        call("transaction.begin", begin, "STAGE_LIMIT");
+
+        QJsonObject args{{"transactionId", first}};
+        if (QString(entry) == "transaction.inspect") {
+            auto nested = query("document.describe", {});
+            nested["expectedRevision"] = staged["proposedRevision"];
+            args["request"] = nested;
+        } else if (QString(entry) == "transaction.apply") {
+            args = original;
+        }
+        const auto data = call(entry, args, "LOCKED_ENTITY");
+        const auto details = data["details"].toObject();
+        check(details["transactionId"] == first && details["draftRetired"] == true &&
+                  details["unsealedDraft"] == true,
+              "The assistant receives a confirmed retirement for its exact private draft.");
+        f.selection.lock(f.doc, placed.instance, false);
+        const auto next = call("transaction.begin", begin).value("transactionId");
+        check(next.isString() && next != first, "The assistant can begin a replacement draft.");
+        check(call("transaction.apply", append(next, "replacement", 0, {override}))["currentVersion"] == 1,
+              "The assistant and embedded grant both allow the replacement override.");
+        task.cancel();
+        f.host.releaseEmbedded();
+    }
+}
+
 void uncertainOutcomes() {
     Fixture f;
     const auto draft = f.begin();
@@ -310,6 +539,7 @@ int main(int argc, char **argv) {
         lifetimeAndClose();
         competingEditAndWallExpiry();
         embeddedRetirementReplay();
+        embeddedGrant();
         uncertainOutcomes();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

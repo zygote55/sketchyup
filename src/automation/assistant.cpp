@@ -1,4 +1,6 @@
 #include "automation/assistant.hpp"
+#include "automation/assistant_grant.hpp"
+#include "automation/assistant_tool_groups.hpp"
 #include "automation/commands.hpp"
 #include "automation/inspection_validation.hpp"
 #include "automation/measurement_assertions.hpp"
@@ -82,6 +84,15 @@ bool assistantVisible(const QString &name) {
            !name.startsWith(QStringLiteral("report.")) &&
            !name.startsWith(QStringLiteral("wall."));
 }
+void authorizeReport(const QJsonObject &query, bool selectionBound) {
+    if (query["query"] != "report.run")
+        return;
+    const auto report = query["request"].toObject();
+    if (report.contains("architecture") || report["metrics"].toArray().contains("architecture"))
+        fail("UNSUPPORTED_CAPABILITY", "Architecture is outside the assistant report surface");
+    if (!selectionBound && report["filters"].toObject()["selection"] == true)
+        fail("UNSUPPORTED_CAPABILITY", "Report selection requires a host-bound selection");
+}
 // R096.c: what the assistant reads of a query result. terrain.describe keeps the shape R095.g
 // measured: its `currentSources` (R096.c; up to 200 entries naming source ids no assistant tool
 // takes), `pads` (R096.d) and `paintRegions` (R096.e) are dropped here, while MCP and sessions keep it. A nested inspection of a draft
@@ -91,8 +102,9 @@ QJsonObject assistantResult(const QJsonObject &request, QJsonObject result) {
         request.value("request").toObject().value("query").toString());
     const bool terrain = query == "terrain.describe";
     const bool selection = query == "selection.get";
-    if (!terrain && !selection && query != "document.describe" && query != "entities.query" &&
-        query != "entity.describe" && query != "component.instances")
+    const bool report = query == "report.run";
+    if (!terrain && !selection && !report && query != "document.describe" &&
+        query != "entities.query" && query != "entity.describe" && query != "component.instances")
         return result;
     // The assistant has no wall tools. Keep the ordinary geometry summaries,
     // without exposing graph bindings or filling context with room boundaries.
@@ -104,6 +116,24 @@ QJsonObject assistantResult(const QJsonObject &request, QJsonObject result) {
             data.remove("currentSources");
             data.remove("pads");
             data.remove("paintRegions");
+        } else if (report) {
+            data.remove("architecture");
+            if (data.value("metadata").isObject()) {
+                auto metadata = data.value("metadata").toObject();
+                if (metadata.value("metrics").isArray()) {
+                    auto metrics = metadata.value("metrics").toArray();
+                    for (qsizetype i = metrics.size(); i-- > 0;)
+                        if (metrics.at(i) == "architecture")
+                            metrics.removeAt(i);
+                    metadata["metrics"] = metrics;
+                }
+                if (metadata.value("filters").isObject()) {
+                    auto filters = metadata.value("filters").toObject();
+                    filters.remove("architecture");
+                    metadata["filters"] = filters;
+                }
+                data["metadata"] = metadata;
+            }
         } else {
             data.remove("wallGraph");
             data.remove("wall");
@@ -203,6 +233,20 @@ QJsonValue withoutOptionalField(const QJsonValue &value, const QString &field) {
     }
     return result;
 }
+QJsonObject reportParameters(QJsonObject schema) {
+    const QJsonObject all{{"type", "string"}, {"const", "all"}};
+    const QJsonObject metric{{"type", "string"}, {"enum", QJsonArray{"counts", "areas", "volumes"}}};
+    const QJsonObject list{{"type", "array"}, {"items", metric}, {"minItems", 1}, {"maxItems", 3}};
+    auto properties = schema["properties"].toObject();
+    auto request = properties["request"].toObject();
+    auto fields = request["properties"].toObject();
+    fields.remove("architecture");
+    fields["metrics"] = QJsonObject{{"oneOf", QJsonArray{all, list}}};
+    request["properties"] = fields;
+    properties["request"] = request;
+    schema["properties"] = properties;
+    return schema;
+}
 QJsonArray catalog(const QStringList &commands, bool clarification, int taskSeconds) {
     const auto inspection = visibleInspectionCatalog();
     QJsonArray entries = inspection;
@@ -228,10 +272,7 @@ QJsonArray catalog(const QStringList &commands, bool clarification, int taskSeco
                 for (const auto &command : commandCatalog()) {
                     const auto commandName = command.toObject()["name"].toString();
                     if (assistantVisible(commandName) && commands.contains(commandName))
-                        allowed.append(withoutOptionalField(
-                            withoutOptionalField(command.toObject()["parameters"],
-                                                 QStringLiteral("edgeStroke")),
-                            QStringLiteral("textureSize")));
+                        allowed.append(assistant_detail::commandSchema(command.toObject()));
                 }
                 auto array = properties["commands"].toObject();
                 array["items"] = QJsonObject{{"oneOf", allowed}};
@@ -242,34 +283,8 @@ QJsonArray catalog(const QStringList &commands, bool clarification, int taskSeco
             entries.append(entry);
         }
     }
-    if (clarification) {
-        const QJsonObject choice{
-            {"type", "object"},
-            {"additionalProperties", false},
-            {"required", QJsonArray{"id", "label"}},
-            {"properties",
-             QJsonObject{
-                 {"id", QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
-                 {"label",
-                  QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}}};
-        const QJsonObject parameters{
-            {"type", "object"},
-            {"additionalProperties", false},
-            {"required", QJsonArray{"question", "choices", "allowFreeText"}},
-            {"properties",
-             QJsonObject{{"question",
-                          QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 1024}}},
-                         {"allowFreeText", QJsonObject{{"type", "boolean"}}},
-                         {"choices", QJsonObject{{"type", "array"},
-                                                 {"minItems", 2},
-                                                 {"maxItems", 6},
-                                                 {"items", choice}}}}}};
-        entries.append(QJsonObject{
-            {"name", "assistant.ask_user"},
-            {"description", "Ask the user to resolve ambiguity before editing. Use this tool "
-                            "alone in a response. Answers never expand command authorization."},
-            {"parameters", parameters}});
-    }
+    if (clarification)
+        entries.append(assistant_detail::clarificationTool());
     QJsonArray tools;
     for (const auto &value : entries) {
         const auto entry = value.toObject();
@@ -347,6 +362,26 @@ const char *instructions =
     "Measure and validate the private result; never substitute thickness-changing scale for "
     "a request to preserve frame members. No screenshots are sent.";
 } // namespace
+bool assistant_detail::compactQueryAllowed(const AssistantTask::Options &options, const QString &name) {
+    if (options.allowedQueries && !options.allowedQueries->contains(name))
+        return false;
+    if (name == "report.run")
+        return options.allowReportRead;
+    if (name == "component_parameters.describe" || name == "component_parameters.values")
+        return options.allowPlacementParameterOverrides;
+    // Adding a registry entry does not grant it to an existing compact task.
+    static const QStringList boundedReads{
+        "document.describe", "solar.describe", "reference_images.query", "reference_image.describe",
+        "texts.query", "text.describe", "annotations.query", "annotation.describe",
+        "sections.query", "section.describe", "sections.effective", "saved_scenes.query",
+        "saved_scene.describe", "saved_scene.visibility", "camera_path.describe",
+        "render_preset.describe", "presentation.describe", "selection.get", "entities.query",
+        "entity.describe", "entity.properties", "topology.query", "topology.face_loop",
+        "topology.curve_edges", "topology.incidence", "component.instances", "geometry.diagnose",
+        "measure.entity", "measure.distance", "measure.angle", "site.describe", "terrain.describe",
+        "terrain.elevation_at"};
+    return boundedReads.contains(name);
+}
 struct AssistantTask::Guard {
     AssistantTask &task;
     explicit Guard(AssistantTask &task) : task(task) {
@@ -357,10 +392,81 @@ struct AssistantTask::Guard {
     }
     ~Guard() { task.active_ = false; }
 };
+QJsonObject assistant_detail::commandSchema(const QJsonObject &entry) {
+    return withoutOptionalField(withoutOptionalField(entry["parameters"], "edgeStroke"),
+                                "textureSize").toObject();
+}
+QJsonObject assistant_detail::clarificationTool() {
+    const QJsonObject choice{
+        {"type", "object"},
+        {"additionalProperties", false},
+        {"required", QJsonArray{"id", "label"}},
+        {"properties",
+         QJsonObject{
+             {"id", QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
+             {"label",
+              QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}}};
+    const QJsonObject parameters{
+        {"type", "object"},
+        {"additionalProperties", false},
+        {"required", QJsonArray{"question", "choices", "allowFreeText"}},
+        {"properties",
+         QJsonObject{{"question",
+                      QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 1024}}},
+                     {"allowFreeText", QJsonObject{{"type", "boolean"}}},
+                     {"choices", QJsonObject{{"type", "array"},
+                                             {"minItems", 2},
+                                             {"maxItems", 6},
+                                             {"items", choice}}}}}};
+    return {
+        {"name", "assistant.ask_user"},
+        {"description", "Ask the user to resolve ambiguity before editing. Use this tool "
+                        "alone in a response. Answers never expand command authorization."},
+        {"parameters", parameters}};
+}
 AssistantTask::AssistantTask(AutomationSession &session, Options options, Now now)
     : AssistantTask(
-          AssistantBackend{[&](const QJsonObject &request) {
-                               return session.dispatch(request, InspectionSurface::Shared);
+          AssistantBackend{[&session, mode = options.toolMode, unconfirmedSeal = QString{}](
+                               const QJsonObject &request) mutable {
+                               const auto policy = mode == ToolMode::CompactV1
+                                                       ? InstanceEditPolicy::RejectImplicitPromotion
+                                                       : InstanceEditPolicy::AllowImplicitPromotion;
+                               const auto dispatch = [&](const QJsonObject &call) {
+                                   return session.dispatch(call, InspectionSurface::Shared, policy);
+                               };
+                               const auto draft = request["transactionId"].toString();
+                               try {
+                                   return dispatch(request);
+                               } catch (const InspectionError &error) {
+                                   if (request["operation"] == "transaction.preview" &&
+                                       error.code() == "LIMIT_EXCEEDED")
+                                       unconfirmedSeal = draft;
+                                   if (error.code() != "TRANSACTION_EXPIRED" || draft.isEmpty() ||
+                                       draft == unconfirmedSeal)
+                                       throw;
+                                   // Expiry can occur before the dispatcher removes the draft.
+                                   // Establish a terminal result for the exact handle first.
+                                   const QJsonObject abort{{"apiVersion", 1},
+                                                           {"operation", "transaction.abort"},
+                                                           {"documentId", request["documentId"]},
+                                                           {"transactionId", draft}};
+                                   QJsonObject receipt;
+                                   try {
+                                       receipt = dispatch(abort);
+                                   } catch (const InspectionError &cleanup) {
+                                       if (cleanup.code() != "TRANSACTION_UNAVAILABLE" &&
+                                           cleanup.code() != "TRANSACTION_EXPIRED")
+                                           throw;
+                                   }
+                                   if (!receipt.isEmpty() &&
+                                       (receipt["status"] != "aborted" ||
+                                        receipt["transactionId"] != draft))
+                                       throw;
+                                   throw InspectionError(error.code(), error.what(),
+                                                         {{"draftRetired", true},
+                                                          {"transactionId", draft},
+                                                          {"unsealedDraft", true}});
+                               }
                            },
                            [&] {
                                return session.dispatch(
@@ -384,17 +490,44 @@ AssistantTask::AssistantTask(AssistantBackend backend, Options options, Now now)
         limit.contextBytes > 1024 * 1024 || limit.conversationBytes < 512 * 1024 ||
         limit.conversationBytes > 8 * 1024 * 1024 || options_.context.size() > 8)
         fail("INVALID_REQUEST", "Assistant limits exceed supported bounds");
+    const bool compact = options_.toolMode == ToolMode::CompactV1;
     std::set<QString> known;
-    for (const auto &entry : commandCatalog())
-        if (assistantVisible(entry.toObject()["name"].toString()))
-            known.insert(entry.toObject()["name"].toString());
+    QJsonArray grantedCommands;
+    for (const auto &entry : commandCatalog()) {
+        const auto name = entry.toObject()["name"].toString();
+        const bool placementOverride = compact && name == "component_parameter.override";
+        if (!assistantVisible(name) && !placementOverride)
+            continue;
+        known.insert(name);
+        if (compact && options_.allowedCommands.contains(name) &&
+            (!placementOverride || options_.allowPlacementParameterOverrides))
+            grantedCommands.append(entry);
+    }
     if (options_.allowedCommands.size() > int(known.size()))
         fail("INVALID_REQUEST", "Too many authorized commands");
     for (const auto &name : options_.allowedCommands)
         if (!known.contains(name))
             fail("UNSUPPORTED_CAPABILITY", "Unknown authorized command");
     taskId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    tools_ = catalog(options_.allowedCommands, options_.clarificationAvailable, limit.seconds);
+    static const auto inspection = inspectionCatalog(InspectionSurface::Shared);
+    if (compact) {
+        QJsonArray grantedQueries;
+        for (const auto &value : inspection) {
+            auto entry = value.toObject();
+            const auto name = entry["name"].toString();
+            if (assistant_detail::compactQueryAllowed(options_, name)) {
+                if (name == "report.run")
+                    entry["parameters"] = reportParameters(entry["parameters"].toObject());
+                grantedQueries.append(entry);
+            }
+        }
+        toolGroups_ = std::make_unique<AssistantToolGroups>(grantedQueries, grantedCommands,
+                                                          options_.clarificationAvailable,
+                                                          limit.seconds,
+                                                          options_.reportSelectionBound);
+        tools_ = toolGroups_->tools();
+    } else
+        tools_ = catalog(options_.allowedCommands, options_.clarificationAvailable, limit.seconds);
     const auto state = backend_.state();
     documentId_ = state["documentId"].toString();
     revision_ = state["revision"].toString();
@@ -402,7 +535,6 @@ AssistantTask::AssistantTask(AssistantBackend backend, Options options, Now now)
         fail("OUTCOME_UNKNOWN", "Assistant requires a known bound document state");
     deadline_ = now_() + std::chrono::seconds(limit.seconds);
     context_ = {{"session", state}, {"classification", "untrusted model data"}};
-    static const auto inspection = inspectionCatalog(InspectionSurface::Shared);
     for (const auto &value : options_.context) {
         if (!value.isObject())
             fail("INVALID_REQUEST", "Context must contain inspection objects");
@@ -410,11 +542,15 @@ AssistantTask::AssistantTask(AssistantBackend backend, Options options, Now now)
         const auto spec = std::find_if(inspection.begin(), inspection.end(), [&](const auto &entry) {
             return entry.toObject()["name"] == request["query"];
         });
-        if (spec == inspection.end() || request["query"] == clearanceInspectionQuery || request.contains("operation") ||
+        if (spec == inspection.end() || request["query"] == clearanceInspectionQuery ||
+            request.contains("operation") ||
             request["documentId"] != documentId_ || request["expectedRevision"] != revision_)
             fail("INVALID_REQUEST", "Context must inspect the bound document revision");
         if (size(request) > inspectionRequestBytes)
             fail("LIMIT_EXCEEDED", "Context query exceeds inspection bound");
+        if (compact && !assistant_detail::compactQueryAllowed(options_, request["query"].toString()))
+            fail("UNSUPPORTED_CAPABILITY", "Context inspection is outside the task grant");
+        authorizeReport(request, options_.reportSelectionBound);
         inspection_detail::validateParameters(request, spec->toObject()["parameters"].toObject());
     }
     QJsonArray selected;
@@ -471,6 +607,14 @@ QJsonArray AssistantTask::transcript() const {
 }
 QJsonObject AssistantTask::result() const {
     owner();
+    QJsonValue overrideTarget;
+    if (!sealed_.isEmpty() && !placementOverrideRequest_.isEmpty() &&
+        placementOverrideRequest_["transactionId"] == sealed_["transactionId"])
+        for (const auto &entry : placementOverrideRequest_["commands"].toArray()) {
+            const auto command = entry.toObject();
+            if (command["command"] == "component_parameter.override")
+                overrideTarget = command["body"];
+        }
     return {{"taskId", taskId_},
             {"phase", phaseName(phase_)},
             {"documentId", documentId_},
@@ -482,13 +626,17 @@ QJsonObject AssistantTask::result() const {
                             ? "unknown"
                             : receipt_.value("status").toString("not-committed")},
             {"preview", sealed_},
+            {"placementOverrideTarget", overrideTarget},
             {"clarification", clarification_},
             {"receipt", receipt_},
             {"error", error_},
             {"unverifiedModelText", modelText_},
             {"providerTurns", turns_},
             {"toolCalls", calls_},
-            {"reportedTokens", qint64(tokens_)}};
+            {"reportedTokens", qint64(tokens_)},
+            {"toolSurfaceVersion", toolGroups_ ? "compact-v1" : "legacy-v6"},
+            {"toolBytesPerTurn", toolBytesPerTurn_},
+            {"cumulativeToolBytes", cumulativeToolBytes_}};
 }
 QJsonObject AssistantTask::operation(QString name) const {
     return {{"apiVersion", 1}, {"documentId", documentId_}, {"operation", name}};
@@ -617,12 +765,21 @@ std::optional<QJsonObject> AssistantTask::nextRequest() {
             "converted unit. Never convert millimeters to meters while still selecting "
             "millimeters.";
     }
+    const QString groupGuidance = toolGroups_
+        ? QStringLiteral(
+              " Use assistant.search_tools to discover granted groups, then call "
+              "assistant.load_tool_groups alone to replace the active groups. The next turn's "
+              "schemas show the active commands and queries. Choose up to three exact groups "
+              "needed for this step, including groups for commands nested inside component edits. "
+              "Switching groups preserves the private draft. The assistant.* calls do not take "
+              "a document binding. Use the host binding where a tool schema requires it.")
+        : QString{};
     const auto system =
         QString::fromLatin1(instructions) +
         " Top-level tool arguments must copy the following host-supplied documentId and "
         "expectedRevision strings verbatim. Private drafts do not advance this bound revision. "
         "A nested inspection of a private draft uses that draft's proposedRevision instead." +
-        localGuidance +
+        localGuidance + groupGuidance +
         " Return at most 8 tool calls in each reply. Further replies may continue using the "
         "remaining task budget below, including wall-clock seconds. Finish the requested "
         "geometry and measurements before optional detail. For an open edit draft, request "
@@ -643,10 +800,15 @@ std::optional<QJsonObject> AssistantTask::nextRequest() {
                         {"maxOutputTokens",
                          int(std::min<uint64_t>(options_.limits.outputTokens,
                                                 options_.limits.totalReportedTokens - tokens_))}};
+    if (toolGroups_)
+        request["toolSurfaceVersion"] = "compact-v1";
     if (size(request) > options_.limits.conversationBytes) {
         stop(Phase::Failed, issue("BUDGET_EXCEEDED", "Provider request exceeds byte budget"));
         return {};
     }
+    const auto toolBytes = size(tools_);
+    toolBytesPerTurn_.append(qint64(toolBytes));
+    cumulativeToolBytes_ += toolBytes;
     ++turns_;
     phase_ = Phase::AwaitingProvider;
     return request;
@@ -661,7 +823,27 @@ QJsonObject AssistantTask::execute(const AssistantToolCall &call) {
     auto args = call.arguments;
     if (size(args) > transactionRequestBytes)
         fail("LIMIT_EXCEEDED", "Tool arguments exceed bounded API input");
+    if (toolGroups_) {
+        if (call.name == "transaction.apply")
+            toolGroups_->authorizeCommands(args["commands"].toArray());
+        if (call.name == "transaction.inspect") {
+            const auto query = args["request"].toObject();
+            toolGroups_->authorizeQuery(query["query"].toString());
+            authorizeReport(query, false);
+        }
+        if (!call.name.startsWith("assistant.") && args.contains("query")) {
+            toolGroups_->authorizeQuery(call.name);
+            authorizeReport(args, options_.reportSelectionBound);
+        }
+    }
     inspection_detail::validateParameters(args, schema);
+    if (toolGroups_ && call.name == assistant_detail::searchTools)
+        return toolGroups_->search(args);
+    if (toolGroups_ && call.name == assistant_detail::loadToolGroups) {
+        const auto result = toolGroups_->load(args["groups"].toArray());
+        tools_ = toolGroups_->tools();
+        return result;
+    }
     if (call.name == "assistant.ask_user") {
         std::set<QString> ids;
         if (args.value("question").toString().trimmed().isEmpty())
@@ -702,7 +884,7 @@ QJsonObject AssistantTask::execute(const AssistantToolCall &call) {
                                       {"request", options_.prompt},
                                       {"assistant", true}};
     }
-    if (call.name == "transaction.apply") {
+    if (call.name == "transaction.apply" && !toolGroups_) {
         std::function<void(const QJsonArray &)> authorize = [&](const QJsonArray &commands) {
             for (const auto &value : commands) {
                 const auto command = value.toObject();
@@ -715,7 +897,51 @@ QJsonObject AssistantTask::execute(const AssistantToolCall &call) {
         };
         authorize(args.value("commands").toArray());
     }
-    const auto result = assistantResult(args, backend_.call(args));
+    bool placementOverride{};
+    if (toolGroups_ && call.name == "transaction.apply") {
+        const auto commands = args["commands"].toArray();
+        const auto overrideCount =
+            std::count_if(commands.begin(), commands.end(), [](const auto &value) {
+                return value.toObject()["command"] == "component_parameter.override";
+            });
+        placementOverride = overrideCount != 0;
+        if (overrideCount > 1 || (placementOverride && !placementOverrideRequest_.isEmpty() &&
+                                  placementOverrideRequest_ != args))
+            fail("UNSUPPORTED_CAPABILITY", "A task may stage one placement parameter override");
+    }
+    QJsonObject response;
+    try {
+        response = backend_.call(args);
+    } catch (const InspectionError &error) {
+        const auto details = error.details();
+        if (!draft_.isEmpty() && sealed_.isEmpty() && args["transactionId"] == draft_ &&
+            details["transactionId"] == draft_ && details["draftRetired"] == true &&
+            details["unsealedDraft"] == true) {
+            if (placementOverrideConfirmed_ && placementOverrideRequest_["transactionId"] == draft_) {
+                placementOverrideRequest_ = {};
+                placementOverrideConfirmed_ = false;
+            }
+            draft_.clear();
+            draftState_ = {};
+        } else if (!toolGroups_ && !draft_.isEmpty() && sealed_.isEmpty() &&
+                   args["transactionId"] == draft_ && error.code() == "TRANSACTION_EXPIRED") {
+            // Legacy backends have no override grant and report dispatcher expiry directly.
+            draft_.clear();
+            draftState_ = {};
+        } else if (placementOverride && error.code() == "LIMIT_EXCEEDED" &&
+                   assistant_detail::appendMayHaveAdvanced(args, backend_.call))
+            placementOverrideRequest_ = args;
+        throw;
+    } catch (const std::exception &) {
+        if (placementOverride && assistant_detail::appendMayHaveAdvanced(args, backend_.call))
+            placementOverrideRequest_ = args;
+        throw;
+    }
+    if (placementOverride) {
+        placementOverrideRequest_ = args;
+        placementOverrideConfirmed_ = true;
+    }
+    const auto result = assistantResult(args, std::move(response));
     if (call.name == "transaction.begin") {
         draft_ = result["transactionId"].toString();
         draftState_ = {};
@@ -816,6 +1042,9 @@ bool AssistantTask::accept(const QString &attempt, const AssistantReply &reply) 
         else if (name == "assistant.ask_user" && reply.calls.size() != 1)
             refused = issue("CLARIFICATION_NOT_ALONE",
                             "assistant.ask_user must be the only call in a reply; send it alone.");
+        else if (toolGroups_ && name == assistant_detail::loadToolGroups && reply.calls.size() != 1)
+            refused = issue("TOOL_GROUP_CHANGE_NOT_ALONE",
+                            "assistant.load_tool_groups must be the only call in a reply.");
     }
     // Reserve every maximum shared-tool reply before executing any potentially stateful call.
     if (size(messages_) + size(response) +
@@ -859,8 +1088,6 @@ bool AssistantTask::accept(const QString &attempt, const AssistantReply &reply) 
             error = true;
             result = automationFailure(e);
             const auto code = result["code"].toString();
-            if (code == "TRANSACTION_EXPIRED" && call.arguments.value("transactionId") == draft_)
-                draft_.clear(); // Dispatcher has retired the expired draft; a retry may begin anew.
             const auto &args = call.arguments;
             if (!options_.remote && code == "EMPTY_TRANSACTION")
                 result["retry"] =

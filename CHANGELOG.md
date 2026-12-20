@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.16.0 — Unreleased
+
+- The assistant can load tool groups for the current task, calculate model
+  quantities and preview an optional parameter override for one placement.
+  The override requires manual approval, including in **Apply directly** mode.
+- The assistant asks again before sharing the new categories of model data
+  with OpenAI. A retired preview releases the panel for a new request.
+- Added a versioned assistant evaluation and an opt-in comparison of full
+  and compact external MCP clients. See the [verification notes](docs/verification/R136-embedded-assistant.md).
+
 ## 1.15.0 — 2026-12-20
 
 Tag `v1.15.0` · [GitHub release](https://github.com/zygote55/sketchyup/releases/tag/v1.15.0) · [Release record](docs/verification/G-1.15.0.md)

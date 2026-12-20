@@ -510,3 +510,21 @@ above apply.
    provider result at that commit. Corpus v6 keeps its tasks and tool surface.
    Regenerate only the writer-dependent input hashes. A local development
    run cannot substitute for the release record.
+
+## 1.16.0 candidate
+
+Freeze the integrated commit, manifests and examples on main before
+qualification. Apply the common release gates above. In particular,
+
+1. Run the [embedded assistant checks](verification/R136-embedded-assistant.md)
+   including both tool snapshots and both replay profiles. Verify the panel
+   on X11 and Wayland at 1× and 2×. A lock or expiry must leave no stale
+   review controls. A placement override always needs manual approval.
+2. Obtain fresh owner approval for the supported live provider run on the
+   frozen v7 corpus. Score all eight tasks three times, including the
+   unavailable endpoint control. Keep the previous v6 result historical.
+   The offline supplement and the separate R156 client measurements cannot
+   establish provider quality for this release.
+3. Require full CI on the release commit, package installation and upgrade
+   from 1.15.0, native reader compatibility through schema 37, rollback,
+   migration, defect triage and a release record before publication.

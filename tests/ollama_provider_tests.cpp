@@ -32,7 +32,7 @@ template <class F> void wait(F done) {
     }
     check(done(), "Async local operation completed");
 }
-QJsonObject capabilities() {
+QJsonObject ollamaCapabilities() {
     return {{"capabilities", QJsonArray{"completion", "tools"}},
             {"details", QJsonObject{{"format", "gguf"}}},
             {"model_info",
@@ -159,7 +159,7 @@ class Network : public QNetworkAccessManager {
         }
         auto spec =
             respond ? respond(path, body, turn)
-                    : Spec{200, path == "/api/show" ? capabilities() : response(message()), false};
+                    : Spec{200, path == "/api/show" ? ollamaCapabilities() : response(message()), false};
         return new Reply(request, spec, aborts, this);
     }
 };
@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
                 if (path == "/api/version")
                     return Spec{200, {{"version", "0.35.1"}}};
                 if (path == "/api/show")
-                    return Spec{200, capabilities()};
+                    return Spec{200, ollamaCapabilities()};
                 if (turn == 0) {
                     const QJsonObject question{
                         {"question", "Which instance?"},
@@ -263,7 +263,7 @@ int main(int argc, char **argv) {
                 if (path == "/api/version")
                     return Spec{200, {{"version", "0.35.1"}}};
                 if (path == "/api/show")
-                    return Spec{200, capabilities()};
+                    return Spec{200, ollamaCapabilities()};
                 QJsonObject args{{"apiVersion", 1}, {"documentId", state.value("documentId")}};
                 QString operation;
                 if (turn == 0) {
@@ -320,7 +320,7 @@ int main(int argc, char **argv) {
                 const QString kind(mode);
                 if (path == "/api/version")
                     return Spec{200, {{"version", kind == "old-runtime" ? "0.20.0" : "0.35.1"}}};
-                auto caps = capabilities();
+                auto caps = ollamaCapabilities();
                 if (path == "/api/show") {
                     if (kind == "remote")
                         caps["remote_host"] = "https://cloud.invalid";

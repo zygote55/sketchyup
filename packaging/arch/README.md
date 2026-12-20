@@ -18,8 +18,8 @@ them; for the IFC helper they are `boost`, `eigen`, `opencascade` and `patchelf`
 scripts/package-source.sh /absolute/path/to/package-output
 cd /absolute/path/to/package-output
 makepkg
-sudo pacman -U sketchyup-1.15.0-1-x86_64.pkg.tar.zst
-sudo pacman -U sketchyup-ifc-1.15.0-1-x86_64.pkg.tar.zst   # optional: IFC helper
+sudo pacman -U sketchyup-1.16.0-1-x86_64.pkg.tar.zst
+sudo pacman -U sketchyup-ifc-1.16.0-1-x86_64.pkg.tar.zst   # optional: IFC helper
 ```
 
 The version has one source: `project(SketchyUp VERSION ...)` in `CMakeLists.txt`
@@ -43,13 +43,17 @@ Every registered CTest executable and installed application/helper still builds.
 The option defaults to `ON` for development and native CI; individual fixture
 targets remain explicitly buildable in either configuration.
 
-For repeatable acceptance without installing anything on the workstation:
+For repeatable acceptance of `1.16.0-1` without installing anything on the workstation, place
+the published `sketchyup-1.15.0-1-x86_64.pkg.tar.zst` in the package staging directory.
+The [1.15.0 release record](../../docs/verification/G-1.15.0.json) lists the asset URL and SHA-256.
 
 ```sh
 scripts/package-source.sh "$PWD/build/package-acceptance"
 cp packaging/arch/verify-package.sh build/package-acceptance/
+cp /path/to/sketchyup-1.15.0-1-x86_64.pkg.tar.zst build/package-acceptance/
 SKETCHYUP_CHECK_PACKAGE_DIR="$PWD/build/package-acceptance" \
   scripts/run-container-check.sh package-acceptance sketchyup-build:20261002 \
+  env SKETCHYUP_PRIOR_RELEASE_PACKAGE=/work/package/sketchyup-1.15.0-1-x86_64.pkg.tar.zst \
   bash /work/package/verify-package.sh
 docker cp sketchyup-check-package-acceptance:/work/acceptance build/package-evidence
 ```
@@ -82,43 +86,40 @@ scripts/run-container-check.sh viewport-check sketchyup-build:20261002 \
 ```
 
 Do not reuse earlier containers that bind the host's `/tmp` to `/capture`.
-The lifecycle harness refuses execution outside a Docker container with its
-explicit test flag. It builds the preceding package and then the current release from
-the same source to exercise clean install and upgrade hooks. The preceding package is
-the previous release in the series: `pkgrel - 1` of the same version; for the first
-`pkgrel` of a patch version, the previous patch at `pkgrel` 1 (`1.0.1-1` upgrades from
-`1.0.0-1`, and `1.6.1-1` from `1.6.0-1`); and for the first `pkgrel` of `x.y.0`, the newest earlier entry of the
-script's `released_packages` table (`1.15.0-1` upgrades from `1.9.0-1`, `1.9.0-1` upgrades from `1.8.0-1`, `1.8.0-1` from `1.7.0-1`, `1.7.0-1` from `1.6.1-1`, `1.6.0-1` from `1.5.0-1`, `1.5.0-1` from
-`1.4.0-1`, `1.4.0-1` from `1.3.0-1`, `1.3.0-1` from `1.2.0-1`, `1.2.0-1` from `1.1.1-1`, `1.1.0-1` from `1.0.1-1`,
-`1.0.0-1` from the development package `0.1.0-3`). `vercmp` must order the table and each pair. A new
-minor version requires the preceding series unless the explicit 1.15.0 to 1.9.0 exception applies. Always
-add each published release to it. After the upgrade it
-checks `pacman -Q` and `sketchyup-cli --version`. Both packages contain the current
-source, so this is a package lifecycle test, not proof of a historical format migration. It validates the installed desktop file,
-MIME glob/magic, real desktop `%f` argument expansion (including spaces), renderer
-startup, saved identity/revision, upgrade/reopen and uninstall. A PATH shim adds
-capture/exit behavior to the installed app without changing its desktop entry.
-The capture report must match the installed CLI's document metadata.
+The lifecycle harness requires a disposable Docker container and its explicit test flag.
+CI downloads the published `sketchyup-1.15.0-1-x86_64.pkg.tar.zst` for `1.16.0-1`
+and passes its path as `SKETCHYUP_PRIOR_RELEASE_PACKAGE`. The script verifies the pinned
+SHA-256 and package name and version, builds the candidate, installs the published package
+with pacman and saves a model using its CLI. It then upgrades to the candidate, compares
+the reopened model and verifies that the file is unchanged. It checks the installed desktop
+file, MIME glob and magic, real desktop `%f` argument expansion (including spaces), renderer
+startup, saved identity and revision, package ownership, candidate API contracts and uninstall.
+A PATH shim adds capture and exit behavior to the installed app without changing its desktop
+entry. The capture report must match the installed CLI's document metadata.
 
-With `SKETCHYUP_PRIOR_RELEASE_PACKAGE` set to a published release package, the script
-also checks the format downgrade window ([ADR 0163](../../docs/decisions/0163-documentation-sheets.md)).
-It verifies the package's SHA-256 (pinned in the script per file name, or
-`SKETCHYUP_PRIOR_RELEASE_SHA256`), unpacks it privately without installing it, and
-passes its CLI to `check()` as `SKETCHYUP_PRIOR_CLI`. After installation, the released
-CLI must refuse every retained fixture newer than the schemas it reads and leave it
-unchanged, and must accept a sheet-free document saved by the new package. CI downloads
-the previous release, `sketchyup-1.9.0-1-x86_64.pkg.tar.zst` from v1.9.0
-(SHA-256 `0e1911aa…`, pinned in the script). It must open the schema-35
-georeferenced image unchanged and refuse the connected plan (36) and the
-installed driving-rule example (37) without modifying them. The tests in `check()` also require the
-released CLI to open, unchanged, every retained fixture it reads: `presentation_io` (schema 30),
-`style_bundle` (schema 31), `geographic_site` (schema 32), `material_texture_size` (schema 33),
-`terrain_io` (schema 34, the GeoTIFF terrain `terrain-dem-v34.sketchyup`) and `native_format` (schema 35).
-`terrain_io` (schema 29), `component_parameter_io` (schema 28) and `drawing_sheet_io` (schema 27) do
-the same for their files.
-Both readers must accept models at the 1.9 limits. The script checks
-1,025 definitions, 306,000 unique vertices and 612,000 materialized vertices
-without modifying the inputs. It also checks the 17-placement GLB export.
+The script selects the preceding package by version. A later `pkgrel` uses the previous
+`pkgrel` of the same version. The first `pkgrel` of a patch uses the previous patch at
+`pkgrel` 1. The first `pkgrel` of `x.y.0` uses the newest earlier entry in
+`released_packages`, normally in the preceding minor series. The table includes the
+`1.0.0-1` upgrade from the development package `0.1.0-3` and the `1.15.0-1` upgrade
+from `1.9.0-1`. Each published release must be added in `vercmp` order. Other revisions
+may exercise the package lifecycle with a lower package version built from the candidate
+source by leaving `SKETCHYUP_PRIOR_RELEASE_PACKAGE` unset. Pass
+`SKETCHYUP_PRIOR_RELEASE_SHA256` for a supplied prior package whose expected version has
+no digest in the script.
+
+With a published prior package, the script also checks the format downgrade window
+([ADR 0163](../../docs/decisions/0163-documentation-sheets.md)). It retains a private copy
+of the prior CLI and passes it to the candidate's `check()` as `SKETCHYUP_PRIOR_CLI`.
+The released CLI must refuse retained fixtures newer than its advertised schemas without
+modifying them. It must accept the candidate's sheet-free save and open the schema-35
+georeferenced reference image unchanged. The 1.15.0 CLI must also open the connected wall
+plan (schema 36) and the driving-rule example (schema 37) unchanged. The 1.9.0 CLI must
+refuse those two schemas and preserve the files. Tests in `check()` cover shared schemas
+27 through 35, including the schema-34 GeoTIFF terrain and the schema-35 reference image.
+The script also checks the 153,000-vertex model, 1,025 definitions, 306,000 unique vertices
+and 612,000 materialized vertices without modifying the inputs, plus a 17-placement GLB
+export from the prior CLI.
 
 After upgrading, the installed CLI migrates the retained historical native fixtures
 to new files. `scripts/verify-installed-migrations.py` checks source hashes, identity,
@@ -180,8 +181,8 @@ it takes 13 minutes with four jobs on four CPUs and about an hour with one. The 
 `CMAKE_BUILD_PARALLEL_LEVEL`, else the CPU count, at most four, whatever the main build uses.
 `SKETCHYUP_BUILD_IFC` is `OFF` by default for developers; the PKGBUILD turns it on.
 `SKETCHYUP_PACKAGE_WITHOUT_IFC=1` in the environment makes `makepkg` skip it and build only
-`sketchyup`; package acceptance sets it for the preceding package, which exists only to test install
-and upgrade, so the IfcOpenShell build is paid once per acceptance run, not twice.
+`sketchyup`. Package acceptance uses it when building a same-source prior package, so each
+acceptance run builds IfcOpenShell only for the candidate.
 
 Acceptance (`verify-package.sh`) installs `sketchyup-ifc` after the upgrade and checks, with
 `scripts/verify-ifc-library.py package`, the installed files against checks L1 to L6 of ADR 0171

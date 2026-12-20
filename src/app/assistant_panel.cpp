@@ -2,6 +2,7 @@
 #include "app/interface_preferences.hpp"
 #include "app/unit_display.hpp"
 #include "automation/commands.hpp"
+#include "automation/component_parameter_commands.hpp"
 #include "automation/entity_info.hpp"
 #include "automation/native_proposal.hpp"
 #include "automation/proposal_comparison.hpp"
@@ -117,6 +118,8 @@ bool active(Phase phase) {
            phase == Phase::OutcomeUnknown;
 }
 QString activityName(const QString &name) {
+    if (name == "report.run")
+        return "Calculated model quantities";
     if (name == "assistant.ask_user")
         return "Asked for clarification";
     if (name == "transaction.begin")
@@ -153,6 +156,7 @@ struct AssistantPanel::Impl {
     std::optional<AssistantTask::Options> pending;
     QString pendingProvider, error, shownQuestion, lastResult, taskPrompt;
     bool pendingDirect{}, taskDirect{}, fenced{}, refreshing{}, embeddedReserved{};
+    bool taskPlacementOverride{};
     bool externalAvailable{};
     Pair embeddedPair, externalPair;
     QString externalMessage;
@@ -170,7 +174,8 @@ struct AssistantPanel::Impl {
     QWidget *setupCard{}, *taskControls{}, *questionCard{}, *banner{};
     QVBoxLayout *questionLayout{};
     QPlainTextEdit *composer{}, *activity{}, *explanation{}, *raw{};
-    QCheckBox *selection{}, *context{}, *destructive{}, *shared{}, *activityToggle{};
+    QCheckBox *selection{}, *context{}, *destructive{}, *shared{}, *placementOverride{},
+        *activityToggle{};
     QComboBox *mode{};
     QListWidget *changes{};
     QPushButton *send{}, *stopButton{}, *undo{}, *reconcileButton{}, *settings{}, *manageUsage{};
@@ -392,6 +397,13 @@ struct AssistantPanel::Impl {
         mode->setObjectName("assistantMode");
         mode->addItems({"Preview first", "Apply directly"});
         layout->addWidget(mode);
+        placementOverride = new QCheckBox("Preview one placement override");
+        placementOverride->setObjectName("assistantAllowPlacementOverride");
+        placementOverride->setAccessibleDescription(
+            "Share parameter values with the provider for one placement override request. "
+            "Review the preview and select Apply to publish.");
+        placementOverride->setToolTip(placementOverride->accessibleDescription());
+        layout->addWidget(placementOverride);
         destructive = new QCheckBox("Allow deleting entities for this request");
         destructive->setObjectName("assistantAllowDeletion");
         shared = new QCheckBox("Allow shared-definition edits for this request");
@@ -404,6 +416,8 @@ struct AssistantPanel::Impl {
         bottom->addWidget(send);
         bottom->addWidget(stopButton);
         layout->addLayout(bottom);
+        QWidget::setTabOrder(mode, placementOverride);
+        QWidget::setTabOrder(placementOverride, send);
         QObject::connect(send, &QPushButton::clicked, &owner,
                          [this] { safe([this] { submit(composer->toPlainText()); }); });
         QObject::connect(stopButton, &QPushButton::clicked, &owner,
@@ -532,6 +546,12 @@ struct AssistantPanel::Impl {
                 {"expectedRevision", QString::number(document.revision())},
                 {"query", name}};
     }
+    QString consentKey() const {
+        // Existing approvals predate sharing quantities and placement values.
+        return services.toolMode == AssistantTask::ToolMode::CompactV1
+                   ? "assistant/consentOpenAICompactV1"
+                   : "assistant/consentOpenAI";
+    }
     AssistantTask::Options options(const QString &prompt) const {
         AssistantTask::Options result;
         result.prompt = prompt;
@@ -540,8 +560,12 @@ struct AssistantPanel::Impl {
         result.remote = result.provider == "OpenAI";
         result.remoteContextApproved =
             !result.remote ||
-            QSettings("SketchyUp", "SketchyUp").value("assistant/consentOpenAI", false).toBool();
+            QSettings("SketchyUp", "SketchyUp").value(consentKey(), false).toBool();
         result.clarificationAvailable = true;
+        result.toolMode = services.toolMode;
+        result.allowReportRead = result.toolMode == AssistantTask::ToolMode::CompactV1;
+        result.allowPlacementParameterOverrides =
+            result.toolMode == AssistantTask::ToolMode::CompactV1 && placementOverride->isChecked();
         result.limits.seconds = 300;
         if (result.remote && usesPlan())
             result.limits = chatGptAssistantLimits();
@@ -567,6 +591,8 @@ struct AssistantPanel::Impl {
             result.context.append(request);
         }
         result.allowedCommands = nativeAssistantCommands();
+        if (result.allowPlacementParameterOverrides)
+            result.allowedCommands.append("component_parameter.override");
         if (destructive->isChecked())
             result.allowedCommands.append({"geometry.delete", "geometry.erase_selection",
                                            "geometry.erase_face", "geometry.erase_edge",
@@ -613,7 +639,8 @@ struct AssistantPanel::Impl {
         error.clear();
         pending = std::move(draftOptions);
         pendingScope = document.saveStamp();
-        pendingDirect = mode->currentIndex() == 1;
+        placementOverride->setChecked(false);
+        pendingDirect = mode->currentIndex() == 1 && !pending->allowPlacementParameterOverrides;
         pendingProvider = pending->provider;
         pendingPlan = pending->remote && usesPlan();
         if (pending->remote && !pending->remoteContextApproved) {
@@ -652,8 +679,9 @@ struct AssistantPanel::Impl {
             throw std::runtime_error(
                 "The model changed while connecting. Send again on the current model.");
         }
-        auto task = std::make_unique<AssistantTask>(proposalService().embeddedBackend(), *pending);
+        auto task = std::make_unique<AssistantTask>(proposals->embeddedBackend(*pending), *pending);
         taskDirect = pendingDirect;
+        taskPlacementOverride = pending->allowPlacementParameterOverrides;
         taskPrompt = pending->prompt;
         if (pendingProvider == "OpenAI")
             provider = std::make_unique<OpenAiProvider>(std::move(task), key, services.network,
@@ -742,13 +770,26 @@ struct AssistantPanel::Impl {
             "Next request selection attachment: " +
             QString(selection->isChecked() ? "enabled (up to 7 entities)" : "off") +
             "\nEditing-context attachment: " + QString(context->isChecked() ? "enabled" : "off")));
+        if (services.toolMode == AssistantTask::ToolMode::CompactV1) {
+            layout->addWidget(label(
+                "Read-only quantities from this model and private proposals may be sent.",
+                "assistantQuantitiesDisclosure"));
+            const bool allowOverride = pending ? pending->allowPlacementParameterOverrides
+                                     : busy()  ? taskPlacementOverride
+                                               : placementOverride->isChecked();
+            layout->addWidget(label(
+                allowOverride ? "Placement parameter values may be sent. The assistant can "
+                                "preview one placement override. Select Apply to publish it."
+                              : "Placement parameter access is off for this request.",
+                "assistantPlacementDisclosure"));
+        }
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
         if (grant) {
             auto *allow = buttons->addButton("Allow OpenAI requests", QDialogButtonBox::AcceptRole);
             allow->setObjectName("assistantConsentAllow");
             QObject::connect(allow, &QPushButton::clicked, &owner, [this, dialog] {
                 safe([this, dialog] {
-                    QSettings("SketchyUp", "SketchyUp").setValue("assistant/consentOpenAI", true);
+                    QSettings("SketchyUp", "SketchyUp").setValue(consentKey(), true);
                     if (pending)
                         pending->remoteContextApproved = true;
                     dialog->accept();
@@ -1228,6 +1269,13 @@ void AssistantPanel::Impl::showPreview(const QJsonObject &result) {
     preview = next;
     view.setAssistantPreview(preview);
     const auto &after = preview->snapshot();
+    Id overridePlacement = result.value("placementOverrideTarget").toString().toULongLong();
+    const auto oldPlacement = document.instances().find(overridePlacement);
+    const auto proposedPlacement = after.instances().find(overridePlacement);
+    if (proposedPlacement == after.instances().end() ||
+        (oldPlacement != document.instances().end() &&
+         oldPlacement->second->overrides == proposedPlacement->second->overrides))
+        overridePlacement = 0;
     changes->clear();
     changedBodies.clear();
     measure->clear();
@@ -1243,7 +1291,7 @@ void AssistantPanel::Impl::showPreview(const QJsonObject &result) {
         if (!after.bodies().contains(id)) {
             ++removed;
             row(id, "Remove", *before);
-        } else if (*before != *after.bodies().at(id) ||
+        } else if (id == overridePlacement || *before != *after.bodies().at(id) ||
                    document.worldTransform(id) != after.worldTransform(id)) {
             ++updated;
             row(id, "Change", *after.bodies().at(id));
@@ -1263,13 +1311,40 @@ void AssistantPanel::Impl::showPreview(const QJsonObject &result) {
                          .arg(removed)
                          .arg(unchanged));
     summary->setToolTip(
-        "Counts compare body records and world transforms. Up to 200 changed "
-        "objects are listed. Measurements include descendants and hidden geometry.");
+        "Counts compare body records, world transforms and the proposed placement override. "
+        "Up to 200 changed objects are listed. Measurements include descendants and hidden geometry.");
     if (document.materials() != after.materials() || document.tags() != after.tags() ||
         document.definitions() != after.definitions() || document.assets() != after.assets())
         summary->setText(summary->text() +
                          "\nMaterials, tags, definitions or assets also change. Review validated "
                          "commands in raw activity; hatching covers geometry only.");
+    if (overridePlacement) {
+        QStringList displayed;
+        const auto values = componentParameterValues(after, overridePlacement)["values"].toArray();
+        const auto &proposed = proposedPlacement->second->overrides;
+        const ComponentOverrides empty;
+        const auto &before = oldPlacement == document.instances().end()
+                                 ? empty
+                                 : oldPlacement->second->overrides;
+        for (const auto &entry : values) {
+            const auto value = entry.toObject();
+            const auto name = value["name"].toString();
+            const auto key = name.toStdString();
+            const auto oldValue = before.find(key);
+            const auto newValue = proposed.find(key);
+            if (oldValue == before.end() && newValue == proposed.end())
+                continue;
+            if (oldValue != before.end() && newValue != proposed.end() &&
+                oldValue->second == newValue->second)
+                continue;
+            displayed.append(name + " = " + value["display"].toString() +
+                             (newValue == proposed.end() ? " (default)" : ""));
+        }
+        if (!displayed.isEmpty())
+            summary->setText(summary->text() +
+                             QString("\nPlacement #%1 overrides: ").arg(overridePlacement) +
+                             displayed.join(", "));
+    }
     changes->setFixedHeight(std::min(140, std::max(38, int(changedBodies.size()) * 36 + 4)));
     changes->setVisible(!changedBodies.empty());
     if (!changedBodies.empty())
@@ -1476,6 +1551,11 @@ void AssistantPanel::Impl::refresh() {
         (void)provider->task().nextRequest();
     if (proposals)
         proposals->maintain();
+    // Maintenance or a cleanup retry can retire the seal before the provider deadline.
+    // Consume its exact terminal receipt so a retired preview cannot hide the composer.
+    if (provider && provider->task().phase() == Phase::PreviewReady && proposals &&
+        !proposals->uncertain() && !proposals->embeddedReview())
+        provider->cancel();
     releaseIdleEmbedded();
     refreshFence();
     const bool unknown = uncertain();
@@ -1494,6 +1574,10 @@ void AssistantPanel::Impl::refresh() {
     context->setEnabled(!working);
     destructive->setEnabled(!working);
     shared->setEnabled(!working);
+    const bool offerPlacementOverride =
+        composerAvailable && services.toolMode == AssistantTask::ToolMode::CompactV1;
+    placementOverride->setVisible(offerPlacementOverride);
+    placementOverride->setEnabled(offerPlacementOverride);
     for (auto *widget :
          std::initializer_list<QWidget *>{composer, mode, selection, context, destructive, shared,
                                           send, stopButton, contextLabel})
@@ -1566,7 +1650,9 @@ void AssistantPanel::Impl::refresh() {
             status = "Answer the question to continue. The task deadline still applies.";
             break;
         case Phase::PreviewReady:
-            status = "Preview — not in your model yet. Apply adds one undo entry.";
+            status = taskPlacementOverride
+                         ? "Review this placement task. Apply adds one undo entry."
+                         : "Preview — not in your model yet. Apply adds one undo entry.";
             break;
         case Phase::Completed:
             status = result.value("applied") == true ? "Change committed · one undo entry."

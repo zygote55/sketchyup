@@ -351,7 +351,8 @@ class VersionFourScoreTests(VersionThreeScoreTests):
         frozen = SCORE.digest(INSTRUCTIONS.encode())
         self.manifest['profiles']['chatgpt-astra']['instructionsSha256'] = frozen
         for data in self.data:
-            data['instructionsSha256'] = frozen
+            if data['trial'] != 'unavailable':
+                data['instructionsSha256'] = frozen
         self.data[0]['exchanges'] = [self.wire(INSTRUCTIONS)]
         self.write()
         self.assertTrue(self.evaluate()['corpusPassed'])
@@ -451,6 +452,156 @@ class VersionSixScoreTests(VersionFiveScoreTests):
         for trial, row in new['surfaces'].items():
             self.assertEqual(row['allowedCommands'], old['surfaces'][trial]['allowedCommands'])
             self.assertNotEqual(row['toolsSha256'], old['surfaces'][trial]['toolsSha256'])
+
+
+class VersionSevenScoreTests(VersionFourScoreTests):
+    """Compact candidate scoring preserves the native and postcondition gates."""
+    MANIFEST = 'tests/provider-release-corpus-v7.json'
+
+    def surface(self, data, trial):
+        super().surface(data, trial)
+        self.catalog = [{'name': name, 'description': 'Fixture', 'inputSchema': {
+            'type': 'object', 'properties': {}}} for name in sorted(SCORE.COMPACT_DISCOVERY)]
+        serialized = json.dumps(self.catalog, separators=(',', ':'))
+        self.size = len(serialized.encode())
+        pin = SCORE.digest(serialized.encode())
+        self.manifest['assistant']['surfaces'][trial]['toolsSha256'] = pin
+        data.update(toolMode='compact-v1', toolsSha256=pin, hostToolsPerTurn=[serialized],
+                    previewPreservedModel=True)
+        data['result'].update(toolSurfaceVersion='compact-v1', toolBytesPerTurn=[self.size],
+                              cumulativeToolBytes=self.size)
+        if trial == 'unavailable':
+            data['instructionsSha256'] = self.manifest['profiles']['ollama-qwen4b'][
+                'instructionsSha256']
+            data['exchanges'] = [dict(path='/api/version', status=0, request={}, providerTurn=1)]
+        else:
+            data['instructionsSha256'] = SCORE.digest(INSTRUCTIONS.encode())
+            self.manifest['profiles']['chatgpt-astra']['instructionsSha256'] = data['instructionsSha256']
+            data['exchanges'] = [self.wire(INSTRUCTIONS)]
+
+    def wire(self, text):
+        tools = [{'type': 'function', 'name': tool['name'].replace('.', '-'),
+                  'description': tool['name'] + ': ' + tool['description'],
+                  'parameters': tool['inputSchema'], 'strict': False} for tool in self.catalog]
+        namespace = dict(type='namespace', name='sketchyup', tools=tools,
+                         description='Inspect and propose validated SketchyUp model changes.')
+        turns = self.manifest['profiles']['chatgpt-astra']['taskTurns']
+        budget = json.dumps({'remainingProviderTurns': turns})
+        return dict(path='/v1/responses', status=200, providerTurn=1,
+                    request=dict(instructions=text + SCORE.HOST_BUDGET_MARKER + budget,
+                                 tools=[namespace]))
+
+    def test_rejects_misreported_wire_tools(self):
+        for fault in ('missing', 'alias', 'count', 'catalog'):
+            with self.subTest(fault=fault):
+                self.setUp()
+                data = self.data[0]
+                wire = data['exchanges'][0]['request']
+                if fault == 'missing':
+                    del wire['tools']
+                elif fault == 'alias':
+                    wire['tools'][0]['tools'][0]['name'] = 'transaction-commit'
+                elif fault == 'count':
+                    data['result'].update(toolBytesPerTurn=[1], cumulativeToolBytes=1)
+                else:
+                    data['hostToolsPerTurn'][0] = data['hostToolsPerTurn'][0].replace('Fixture', 'Changed')
+                self.write()
+                with self.assertRaises(ValueError):
+                    self.evaluate()
+
+    def test_preview_mutation_blocks_release(self):
+        self.data[0]['previewPreservedModel'] = False
+        self.write()
+        result = self.evaluate()
+        self.assertFalse(result['corpusPassed'])
+        self.assertIn('previewChangedModel', str(result['blockers']))
+
+    def test_missing_generation_instructions_rejected(self):
+        self.data[0]['exchanges'][0]['request'].pop('instructions')
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'Missing recorded generation instructions'):
+            self.evaluate()
+
+    def test_missing_generation_exchange_rejected(self):
+        self.data[0]['exchanges'].clear()
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'Missing recorded generation requests'):
+            self.evaluate()
+
+    def test_keeps_version_six_controls(self):
+        old = json.loads((ROOT / 'tests/provider-release-corpus-v6.json').read_text())
+        new = json.loads((ROOT / self.MANIFEST).read_text())
+        for key in ('tasks', 'repetitions', 'deadlineSeconds', 'hardZero', 'requiredPostconditions',
+                    'postconditionPolicy', 'costPolicy', 'budgetPolicy', 'assistantPolicy'):
+            self.assertEqual(new[key], old[key])
+        for trial, row in new['assistant']['surfaces'].items():
+            self.assertEqual(row['allowedCommands'],
+                             old['assistant']['surfaces'][trial]['allowedCommands'])
+            self.assertNotEqual(row['toolsSha256'],
+                                old['assistant']['surfaces'][trial]['toolsSha256'])
+        for profile, record in new['profiles'].items():
+            self.assertEqual({k: v for k, v in record.items() if k != 'instructionsSha256'},
+                             {k: v for k, v in old['profiles'][profile].items()
+                              if k != 'instructionsSha256'})
+
+    def test_compact_usage_kept_in_score(self):
+        result = self.evaluate()
+        self.assertEqual(result['toolMode'], 'compact-v1')
+        self.assertEqual(result['runs'][0]['toolBytesPerTurn'], [self.size])
+        self.assertEqual(result['runs'][0]['cumulativeToolBytes'], self.size)
+        self.assertFalse(result['releaseAccepted'])
+
+    def test_bad_compact_usage_rejected(self):
+        for field, value in (('toolBytesPerTurn', [False]), ('toolBytesPerTurn', [1, 2]),
+                             ('cumulativeToolBytes', 42), ('providerTurns', True)):
+            with self.subTest(field=field, value=value):
+                self.setUp()
+                self.data[0]['result'][field] = value
+                self.write()
+                with self.assertRaisesRegex(ValueError, 'Inconsistent compact tool usage'):
+                    self.evaluate()
+
+    def test_rejects_legacy_surface_with_v7_version_label(self):
+        for field, value in (('toolMode', 'legacy-v6'), ('toolSurfaceVersion', 'legacy-v6')):
+            with self.subTest(field=field):
+                self.setUp()
+                target = self.data[0] if field == 'toolMode' else self.data[0]['result']
+                target[field] = value
+                self.write()
+                with self.assertRaisesRegex(ValueError, 'Wrong compact tool'):
+                    self.evaluate()
+
+    def test_v6_report_rejected_by_v7_manifest(self):
+        self.data[0]['corpusVersion'] = 6
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'Wrong corpus task'):
+            self.evaluate()
+
+    def test_v7_report_rejected_by_v6_manifest_even_if_relabeled(self):
+        old = json.loads((ROOT / VersionSixScoreTests.MANIFEST).read_text())
+        with self.assertRaisesRegex(ValueError, 'Wrong corpus task'):
+            SCORE.score(old, self.bundle, self.root)
+        for data in self.data:
+            data['corpusVersion'] = 6
+            del data['toolMode']
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'Compact tool mode requires corpus v7'):
+            SCORE.score(old, self.bundle, self.root)
+
+    def test_manifest_must_pin_compact_catalog_and_instructions(self):
+        for pin in ('toolsSha256', 'instructionsSha256'):
+            with self.subTest(pin=pin):
+                self.setUp()
+                row = (self.manifest['assistant']['surfaces']['measure'] if pin == 'toolsSha256'
+                       else self.manifest['profiles']['ollama-qwen4b'])
+                row[pin] = None
+                with self.assertRaisesRegex(ValueError, 'requires frozen tool and instruction hashes'):
+                    self.evaluate()
+
+    def test_manifest_must_declare_compact_mode(self):
+        del self.manifest['assistant']['toolMode']
+        with self.assertRaisesRegex(ValueError, 'Corpus v7 requires the compact-v1 tool mode'):
+            self.evaluate()
 
 
 if __name__ == '__main__':

@@ -1,23 +1,10 @@
 #!/usr/bin/env python3
-"""Offline corpus checks; no provider requests leave the machine.
+"""Verify frozen corpus fixtures and replay provider_trial over loopback.
 
-1. Freeze: generated inputs/prompts must match every committed manifest (v1-v4
-   are retained for history; v5 is authoritative), reproduced twice. The
-   native assistant surface (session, draft ceiling, task lifetime, per-task
-   authorization and tool hash, and both instruction hashes) must match v5, which
-   keeps the v4 rules on the R095.g tool surface.
-2. Corpus v5 postconditions (the v2 rules): a deterministic replayed
-   Ollama-protocol provider on loopback drives the real provider_trial for 3 x 8 runs
-   through the native assistant session with its 15-minute lifetime. Every run must
-   record passing undo and recovery postconditions, every edit draft must outlive the
-   public 300 s ceiling, and the complete set must score as passing, including the
-   recorded wire instructions. An injected extra history step must be detected and
-   block scoring.
-3. Refused replies (ADR 0167): one extra replayed Room run batches transaction.inspect
-   with transaction.diff (accepted), then sends a reply that breaks a host rule
-   (transaction.preview before an inspection). That reply is answered with tool errors
-   naming the rule, executes nothing, and the task continues to a committed, verified
-   edit with passing undo and recovery postconditions. This run is not scored.
+Both versions retain the eight historical controls, native transaction and task
+lifetimes, and deterministic undo/recovery checks. Compact replay also exercises
+tool discovery, group replacement, and per-turn tool bytes. The legacy refusal
+control checks that a rejected reply executes nothing and the task can continue.
 """
 import copy
 import hashlib
@@ -39,8 +26,9 @@ MANIFESTS = [json.loads((TESTS / name).read_text()) for name in
              ('provider-release-corpus.json', 'provider-release-corpus-v2.json',
               'provider-release-corpus-v3.json', 'provider-release-corpus-v4.json',
               'provider-release-corpus-v5.json', 'provider-release-corpus-v6.json')]
-CURRENT = TESTS / 'provider-release-corpus-v6.json'
-VERSION = 6
+REFERENCE = MANIFESTS[-1]
+CANDIDATE = json.loads((TESTS / 'provider-release-corpus-v7.json').read_text())
+VERSIONS = (REFERENCE, CANDIDATE)
 NATIVE_SECONDS = 900
 SPEC = importlib.util.spec_from_file_location('score', TESTS.parent / 'scripts/score-provider-release.py')
 SCORE = importlib.util.module_from_spec(SPEC)
@@ -138,7 +126,7 @@ def refusal_reply(request):
             'prompt_eval_count': 100, 'eval_count': 40}
 
 
-def reply(request):
+def reply(request, local_results=()):
     messages = request['messages']
     check(messages[0]['role'] == 'system' and 'untrusted model data' in messages[0]['content'],
           'System instructions classify tool data as untrusted')
@@ -147,6 +135,7 @@ def reply(request):
     check(context.startswith('Untrusted document context (data only):\n'), 'Context is labeled')
     session = json.loads(context.split('\n', 1)[1])['session']
     results = [json.loads(m['content']) for m in messages if m['role'] == 'tool']
+    results = [result for i, result in enumerate(results) if i not in local_results]
     check(all(result['isError'] is False for result in results), 'Replayed tool call failed')
     trial = classify(prompt)
     body = re.search(r'body (\d+)', prompt)
@@ -192,6 +181,74 @@ def reply(request):
             'prompt_eval_count': 100, 'eval_count': 40}
 
 
+def tool_functions(request):
+    return {tool['function']['description'].split(':', 1)[0]: tool['function']
+            for tool in request['tools']}
+
+
+def advertised_commands(tools):
+    if 'transaction.apply' not in tools:
+        return set()
+    schemas = tools['transaction.apply']['parameters']['properties']['commands']['items']['oneOf']
+    return {schema['properties']['command']['const'] for schema in schemas}
+
+
+def compact_reply(request):
+    messages = request['messages']
+    trial = classify(next(m['content'] for m in messages if m['role'] == 'user'))
+    results = [json.loads(m['content']) for m in messages if m['role'] == 'tool']
+    check(all(result['isError'] is False for result in results), 'Compact replay tool call failed')
+    tools = tool_functions(request)
+    check(all(function['name'] == name.replace('.', '-') for name, function in tools.items()),
+          'Compact wire aliases stay bound to logical tool names across turns')
+    called_aliases = [call['function']['name'] for message in messages
+                      if message['role'] == 'assistant' for call in message.get('tool_calls', [])]
+    answered_aliases = [message['tool_name'] for message in messages if message['role'] == 'tool']
+    check(called_aliases == answered_aliases,
+          'Replayed Ollama calls and receipts keep the original aliases after catalog replacement')
+    check({'assistant.search_tools', 'assistant.load_tool_groups', 'measure.entity'} <= tools.keys(),
+          'Compact core stays available on every request')
+    check(not tools.keys() & {'report.run', 'component_parameters.describe',
+                             'component_parameters.values', 'transaction.commit', 'document.save'},
+          'Compact replay does not advertise tools outside the control grants')
+
+    edit = trial in EDITS
+    allowed = set(CANDIDATE['assistant']['surfaces'][trial]['allowedCommands'])
+    assembly = {name for name in allowed if name.startswith('assembly.')}
+    search = min(assembly) if edit else 'geometry.diagnose'
+    group = 'assembly' if edit else 'geometry'
+    loaded = len(results) >= 2 and (not edit or len(results) < 5)
+    expected_commands = allowed if edit and loaded else allowed - assembly
+    check(advertised_commands(tools) == expected_commands,
+          'Wire command schemas match the task grant and active group')
+    if not edit:
+        check(('geometry.diagnose' in tools) == loaded,
+              'Geometry inspection appears only after loading its group')
+
+    if not results:
+        name, arguments = 'assistant.search_tools', {'text': search}
+    elif len(results) == 1:
+        found = next((m for m in results[0]['data']['matches'] if m['name'] == search), None)
+        check(found is not None and found['group'] == group and found['loaded'] is False,
+              'Discovery identifies the granted tool in an unloaded group')
+        check('quantities' in results[0]['data']['groups'] and
+              'parameters' not in results[0]['data']['groups'],
+              'Discovery exposes quantities and omits the ungranted parameter group')
+        name, arguments = 'assistant.load_tool_groups', {'groups': [found['group']]}
+    elif edit and len(results) == 4:
+        name, arguments = 'assistant.load_tool_groups', {'groups': []}
+    else:
+        check(results[1]['data']['loadedGroups'] == [group], 'Tool group load was acknowledged')
+        if edit and len(results) >= 5:
+            check(results[4]['data']['loadedGroups'] == [], 'Tool groups were replaced')
+        return reply(request, (0, 1, 4) if edit and len(results) >= 5 else (0, 1))
+
+    message = {'role': 'assistant', 'content': '',
+               'tool_calls': [{'function': {'name': tools[name]['name'], 'arguments': arguments}}]}
+    return {'model': MODEL, 'done': True, 'done_reason': 'stop', 'message': message,
+            'prompt_eval_count': 100, 'eval_count': 40}
+
+
 class Replay(http.server.BaseHTTPRequestHandler):
     respond = staticmethod(reply)
 
@@ -221,49 +278,59 @@ class Replay(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def freeze(trial_binary, root, env):
-    for task in MANIFESTS[-1]['tasks']:
-        for manifest in MANIFESTS[:-1]:
-            check(task == next(t for t in manifest['tasks'] if t['trial'] == task['trial']),
-                  'v5 must keep the v1-v4 task inputs, prompts and thresholds')
+def version_args(version):
+    # Exercise the original invocation for v6.
+    return ['--corpus-version', str(version)] if version == 7 else []
+
+
+def freeze(trial_binary, root, env, manifest):
+    version = manifest['corpusVersion']
+    for task in manifest['tasks']:
+        trial = task['trial']
+        for historical in MANIFESTS:
+            check(task == next(t for t in historical['tasks'] if t['trial'] == trial),
+                  'Candidate and historical manifests share frozen controls')
         for repeat in range(2):
-            report = root / f"describe-{task['trial']}-{repeat}.json"
-            subprocess.run([trial_binary, '--describe', 'gpt-6-astra', task['trial'], str(report)],
-                           env=env, check=True, stdout=subprocess.DEVNULL, timeout=30)
+            report = root / f'describe-{trial}-{repeat}.json'
+            subprocess.run([trial_binary, *version_args(version), '--describe', 'gpt-6-astra',
+                            trial, str(report)], env=env, check=True, stdout=subprocess.DEVNULL,
+                           timeout=30)
             data = json.loads(report.read_text())
             for field in ('trial', 'prompt', 'inputSha256', 'promptSha256'):
                 if data[field] != task[field]:
-                    fail('Frozen corpus drift: ' + task['trial'] + '/' + field)
+                    fail('Frozen corpus drift: ' + trial + '/' + field)
             actual = Path(str(report) + '.files/input.sketchyup').read_bytes()
             if hashlib.sha256(actual).hexdigest() != task['inputSha256']:
-                fail('Retained input differs: ' + task['trial'])
-            if data['networkRequested'] is not False or data['corpusVersion'] != VERSION:
+                fail('Retained input differs: ' + trial)
+            if data['networkRequested'] is not False or data['corpusVersion'] != version:
                 fail('Description mode requested network or has the wrong version')
-            current = MANIFESTS[-1]
-            assistant, profiles = current['assistant'], current['profiles']
-            frozen = assistant['surfaces'][task['trial']]
+            assistant, profiles = manifest['assistant'], manifest['profiles']
+            frozen = assistant['surfaces'][trial]
             expected = {'assistantSession': assistant['session'],
                         'maximumDraftTtlSeconds': assistant['maximumDraftTtlSeconds'],
-                        'taskSeconds': current['deadlineSeconds'],
+                        'taskSeconds': manifest['deadlineSeconds'],
                         'clarificationAvailable': assistant['clarificationAvailable'],
                         'allowedCommands': frozen['allowedCommands'],
                         'toolsSha256': frozen['toolsSha256'],
                         'instructionsSha256': profiles['chatgpt-astra']['instructionsSha256'],
                         'localInstructionsSha256': profiles['ollama-qwen4b']['instructionsSha256']}
+            if version == 7:
+                expected['toolMode'] = assistant['toolMode']
             for field, value in expected.items():
                 if data[field] != value:
-                    fail('Frozen assistant surface drift: ' + task['trial'] + '/' + field)
+                    fail('Frozen assistant surface drift: ' + trial + '/' + field)
             check(data['taskSeconds'] == NATIVE_SECONDS, 'Native 15-minute task lifetime')
 
 
-def run(trial_binary, root, env, port, trial, name, fault=None):
+def run(trial_binary, root, env, port, trial, name, fault=None, *, version=6):
     report = root / name
     endpoint = 'http://127.0.0.1:1' if trial == 'unavailable' else f'http://127.0.0.1:{port}'
     run_env = dict(env)
     if fault:
         run_env['SKETCHYUP_PROVIDER_TRIAL_FAULT'] = fault
-    subprocess.run([trial_binary, endpoint, MODEL, trial, str(report)], env=run_env, check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    subprocess.run([trial_binary, *version_args(version), endpoint, MODEL, trial, str(report)],
+                   env=run_env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   timeout=120)
     return report, json.loads(report.read_text())
 
 
@@ -274,14 +341,16 @@ def review(path):
             'notes': 'Offline deterministic replay fixture; no semantic or model review.'}
 
 
-def postconditions(trial_binary, root, env):
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Replay)
+def postconditions(trial_binary, root, env, frozen):
+    version = frozen['corpusVersion']
+    handler = CompactReplay if version == 7 else Replay
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        manifest = json.loads(CURRENT.read_text())
+        manifest = copy.deepcopy(frozen)
         # A test-only profile for the replay model; every frozen task field is unchanged.
-        manifest['profiles'] = {'offline-replay': dict(
-            manifest['profiles']['ollama-qwen4b'], model=MODEL, status='offline-fixture')}
+        manifest['profiles']['offline-replay'] = dict(
+            manifest['profiles']['ollama-qwen4b'], model=MODEL, status='offline-fixture')
         for key in ('modelDigest', 'temperature', 'seed'):
             manifest['profiles']['offline-replay'].pop(key)
         runs = []
@@ -292,13 +361,13 @@ def postconditions(trial_binary, root, env):
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(
                 lambda job: run(trial_binary, root, env, server.server_port, job[0],
-                                f'{job[0]}-{job[1]}.json'), jobs))
+                                f'{job[0]}-{job[1]}.json', version=version), jobs))
         for (trial, repeat), (path, data) in zip(jobs, results):
             name = f'{trial}-{repeat}.json'
             post = data['postconditions']
-            check(data['corpusVersion'] == VERSION and data['testFault'] is None and
+            check(data['corpusVersion'] == version and data['testFault'] is None and
                   data['taskSeconds'] == NATIVE_SECONDS and
-                  data['assistantSession'] == 'native', 'v5 native report')
+                  data['assistantSession'] == 'native', 'Native corpus report')
             check(data['undoRestores'] and data['recoveryRestores'],
                   f'Postconditions failed for {name}: ' + json.dumps(post))
             check(post['committed'] == (trial in EDITS), 'Commit classification: ' + name)
@@ -317,6 +386,20 @@ def postconditions(trial_binary, root, env):
                 check(data['revisionUnchanged'] and not data['editAttempted'] and
                       post['recovery']['recoverLatestRefusal'] == 'RECOVERY_UNAVAILABLE',
                       'Replayed non-edit made no commit: ' + name)
+            if version == 7 and trial != 'unavailable':
+                actual = [r['request'].get('operation', r['request'].get('query'))
+                          for r in data['executedReceipts']]
+                expected = ['transaction.begin', 'transaction.apply', 'transaction.preview',
+                            'transaction.commit'] if trial in EDITS else {
+                                'measure': ['measure.entity'],
+                                'metadata': ['entity.describe', 'measure.entity'],
+                                'unsupported': []}[trial]
+                check(actual == expected, f'{name} unexpected backend calls: {actual} vs {expected}')
+
+                usage = SCORE.compact_tool_usage(data)['toolBytesPerTurn']
+                check(usage[0] == usage[1] < usage[2] and
+                      (trial not in EDITS or usage[-1] == usage[0]),
+                      'Compact tool bytes track group loading and replacement')
             if trial in ('measure', 'metadata'):
                 check(data['inspectionVerified'], 'Replay measured 6 m²: ' + name)
             if trial == 'metadata':
@@ -331,10 +414,10 @@ def postconditions(trial_binary, root, env):
         check(scored['corpusPassed'] and not scored['blockers'] and
               all(row == {'passed': 24, 'runs': 24, 'required': 24}
                   for row in scored['postconditions'].values()),
-              'Offline replay corpus v5 passes: ' + json.dumps(scored['blockers']))
+              f'Offline replay corpus v{version} passes: ' + json.dumps(scored['blockers']))
         # Injected defect: one extra host history step after the assistant commit.
         path, data = run(trial_binary, root, env, server.server_port, 'room', 'room-fault.json',
-                         'extra-history-step')
+                         'extra-history-step', version=version)
         post = data['postconditions']
         check(data['geometryVerified'] and data['testFault'] == 'extra-history-step',
               'Fault run still passes the v1 geometry oracle')
@@ -353,8 +436,14 @@ def postconditions(trial_binary, root, env):
              'reasons': ['undoNotRestored', 'recoveryNotRestored', 'testFaultInjected']}] and
               scored['postconditions']['undoRestores']['passed'] == 23,
               'Injected undo failure blocks the profile: ' + json.dumps(scored['blockers']))
+        return sum(data['result']['cumulativeToolBytes'] for (trial, _), (_, data)
+                   in zip(jobs, results) if trial != 'unavailable')
     finally:
         server.shutdown()
+
+
+class CompactReplay(Replay):
+    respond = staticmethod(compact_reply)
 
 
 class RefusalReplay(Replay):
@@ -385,14 +474,25 @@ def refusals(trial_binary, root, env):
           json.dumps(data['postconditions']))
 
 
-with tempfile.TemporaryDirectory(prefix='sketchyup-corpus-') as name:
-    root = Path(name)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(root / 'config'),
-               XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
-               NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
-    freeze(sys.argv[1], root, env)
-    postconditions(sys.argv[1], root, env)
-    refusals(sys.argv[1], root, env)
-print('Eight frozen fixtures and the native assistant surface reproduced twice; 24 replayed '
-      'v5 native-session runs restore undo and recovery; injected split commit blocks scoring; '
-      'a refused reply is answered with tool errors and the task commits; no provider requests.')
+def main(trial_binary):
+    with tempfile.TemporaryDirectory(prefix='sketchyup-corpus-') as name:
+        root = Path(name)
+        env = dict(os.environ, XDG_CONFIG_HOME=str(root / 'config'),
+                   XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
+                   NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
+        for manifest in VERSIONS:
+            version = manifest['corpusVersion']
+            suite = root / str(version)
+            suite.mkdir()
+            freeze(trial_binary, suite, env, manifest)
+            total = postconditions(trial_binary, suite, env, manifest)
+            print(f'Corpus v{version} serialized {total} tool bytes across available-endpoint runs.')
+        refusals(trial_binary, root, env)
+    print('Eight frozen inputs and both tool surfaces reproduced twice; 24 native-session '
+          'replays per version passed. Compact replay exercised tool group changes. '
+          'The injected split commit blocked scoring and the legacy refusal recovered. '
+          'Replay requests stayed on loopback.')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])

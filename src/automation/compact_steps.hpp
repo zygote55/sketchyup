@@ -1,4 +1,5 @@
 #pragma once
+#include "automation/commands.hpp"
 #include "automation/inspection.hpp"
 #include <QStringList>
 #include <functional>
@@ -56,7 +57,9 @@ using CompactScopeCheck = std::function<void(const Document &, Id, qsizetype)>;
 QJsonObject executeCompactBatch(Document &draft, const QJsonObject &batch,
                                 const CompactStepBatch &steps, const CompactTargetResolver &resolve,
                                 QJsonArray &resolvedCommands,
-                                const CompactScopeCheck &checkScope = {});
+                                const CompactScopeCheck &checkScope = {},
+                                InstanceEditPolicy instanceEdits =
+                                    InstanceEditPolicy::AllowImplicitPromotion);
 
 namespace compact_detail {
 // Used by the shared executor at the command boundary and the exact creation site.

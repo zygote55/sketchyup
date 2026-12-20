@@ -1,5 +1,14 @@
 # SketchyUp support matrix
 
+## 1.16.0 development scope
+
+The [desktop assistant](USER_GUIDE.md#use-the-assistant) can request
+read-only quantities and, with a one-request grant, preview one placement
+override. Schedule changes, architecture reports, drawing sheets, catalog
+access and promotion of parameter defaults stay outside this grant.
+The supported release is still 1.15.0. The development build retains
+schemas 1–37 and the same model limits. See the [evaluation boundary](verification/R136-embedded-assistant.md).
+
 ## 1.15.0
 
 The platform requirements and model limits of 1.9.0 below still apply.
