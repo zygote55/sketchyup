@@ -2,7 +2,7 @@
 
 M0–M9 are accepted. M10 has shipped through [1.15.0](verification/G-1.15.0.md).
 The [post-1.9.0 plan](#post-190-roadmap) retains the original milestone numbers.
-The separate A12 assistant surface remains outside the release. The tested clients
+The separate A12 assistant surface is in the [1.16 development build](verification/R136-embedded-assistant.md). The tested clients
 used the supported MCP version directly, so [R153](#r153) remains deferred.
 
 This is the execution breakdown of the [build plan](BUILD_PLAN.md),
@@ -1948,7 +1948,7 @@ python3 scripts/generate-api-schemas.py --root . --cli build/dev/sketchyup-cli -
 
 #### R156 — Run matched end-to-end compact vs full benchmark gate
 
-**Status:** [Matched offline checks passed](verification/R156-file-agent.md). Live measurements remain open. **Track:** Evaluation and QA. **Scope:** A11. **UX:** —.
+**Status:** [Matched offline checks passed](verification/R156-file-agent.md). The [opt-in runner](../tests/agent_evaluation_v1/LIVE.md) is available. Live measurements remain open. **Track:** Evaluation and QA. **Scope:** A11. **UX:** —.
 
 **Requires:** [R130](#r130), [R134](#r134).
 
@@ -2056,7 +2056,7 @@ Start [R134](#r134) immediately after [R120](#r120), independently of this relea
 
 #### R135 — Load assistant tool groups without expanding authority
 
-**Status:** Implemented in the isolated 1.12 checkout with offline tests. Live evaluation remains open. **Track:** Assistant. **Scope:** A12. **UX:** §8.
+**Status:** Integrated for [1.16](verification/R136-embedded-assistant.md). Live evaluation remains open. **Track:** Assistant. **Scope:** A12. **UX:** §8.
 
 **Requires:** [R127](#r127), [R134](#r134), [R154](#r154).
 
@@ -2068,7 +2068,7 @@ Start [R134](#r134) immediately after [R120](#r120), independently of this relea
 
 #### R136 — Enable quantities and placement parameters in the assistant
 
-**Status:** Implemented in the isolated 1.12 checkout with offline tests. Live evaluation remains open. **Track:** Assistant and QA. **Scope:** A12. **UX:** §§8, 14, 19.
+**Status:** Integrated for [1.16](verification/R136-embedded-assistant.md). Live evaluation remains open. **Track:** Assistant and QA. **Scope:** A12. **UX:** §§8, 14, 19.
 
 **Requires:** [R135](#r135), [R094](#r094), [R101](#r101).
 

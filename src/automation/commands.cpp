@@ -786,10 +786,10 @@ QJsonObject executeQuery(const Document &doc, const QJsonObject &request) {
 }
 static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &request,
                                               BatchResponse response,
-                                              const Document *outerScene = nullptr,
-                                              Id excludedInstance = 0,
-                                              const OpenedCatalogs *opened = nullptr,
-                                              const CatalogCancelCheck &cancelled = {},
+                                              const Document *outerScene, Id excludedInstance,
+                                              const OpenedCatalogs *opened,
+                                              const CatalogCancelCheck &cancelled,
+                                              InstanceEditPolicy instanceEdits,
                                               compact_detail::Preparation *compact = nullptr) {
     fields(request, {"apiVersion", "documentId", "expectedRevision", "commands", "history"});
     if (!request["apiVersion"].isDouble() || request["apiVersion"].toDouble() != 1)
@@ -1866,6 +1866,10 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
                     // ADR 0165 §4: the unique copy keeps its parameters, and the
                     // placement's current values become its defaults.
                     if (staged.definitions().at(unique.definition)->parameters) {
+                        if (instanceEdits == InstanceEditPolicy::RejectImplicitPromotion)
+                            throw InspectionError(
+                                "UNSUPPORTED_CAPABILITY",
+                                "Instance editing would implicitly promote component parameters");
                         const auto promoted =
                             promoteComponentParameters(staged, unique.instance);
                         compose(promoted.changes);
@@ -1935,7 +1939,8 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
                              {"commands", scopedCommands}},
                             response == BatchResponse::Full ? BatchResponse::Full
                                                             : BatchResponse::Changes,
-                            scopeInstance ? &staged : nullptr, scopeInstance, opened, cancelled);
+                            scopeInstance ? &staged : nullptr, scopeInstance, opened, cancelled,
+                            instanceEdits);
                         if (scopeInstance)
                             scopeDraft = draft;
                         return decodedChanges(innerResult["changes"].toObject());
@@ -2412,9 +2417,11 @@ static QJsonObject executeBatchWithReferences(Document &doc, const QJsonObject &
     return result;
 }
 QJsonObject executeBatch(Document &doc, const QJsonObject &request, BatchResponse response,
-                         const OpenedCatalogs *opened, const CatalogCancelCheck &cancelled) {
+                         const OpenedCatalogs *opened, const CatalogCancelCheck &cancelled,
+                         InstanceEditPolicy instanceEdits) {
     try {
-        return executeBatchWithReferences(doc, request, response, nullptr, 0, opened, cancelled);
+        return executeBatchWithReferences(doc, request, response, nullptr, 0, opened, cancelled,
+                                          instanceEdits);
     } catch (const ComponentParameterError &error) {
         // Keep ADR 0165's codes and context for sessions, MCP, staging and the CLI.
         throw InspectionError(error.code(), error.what(), componentParameterErrorDetails(error));
@@ -2434,10 +2441,11 @@ QJsonObject executeBatch(Document &doc, const QJsonObject &request, BatchRespons
 }
 QJsonObject executeCompactBatch(Document &draft, const QJsonObject &batch,
                                 const CompactStepBatch &steps, const CompactTargetResolver &resolve,
-                                QJsonArray &resolvedCommands, const CompactScopeCheck &checkScope) {
+                                QJsonArray &resolvedCommands, const CompactScopeCheck &checkScope,
+                                InstanceEditPolicy instanceEdits) {
     compact_detail::Preparation preparation(steps, resolve, checkScope);
     auto result = executeBatchWithReferences(draft, batch, BatchResponse::CreatedIds, nullptr, 0,
-                                             nullptr, {}, &preparation);
+                                             nullptr, {}, instanceEdits, &preparation);
     resolvedCommands = preparation.resolvedCommands();
     return result;
 }

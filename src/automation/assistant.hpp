@@ -1,9 +1,11 @@
 #pragma once
 #include "automation/session.hpp"
+#include <memory>
 #include <optional>
 #include <set>
 #include <thread>
 namespace sketchy {
+class AssistantToolGroups;
 // Adapters translate these values; only the owner thread delivers completions.
 struct AssistantToolCall {
     QString id, name;
@@ -36,6 +38,7 @@ class AssistantTask {
         OutcomeUnknown
     };
     enum class ProviderFailure { RateLimited, Timeout, Unavailable, Fatal };
+    enum class ToolMode { LegacyV6, CompactV1 };
     struct Limits {
         int turns{16}, toolCalls{64}, retries{2}, seconds{180}, outputTokens{2048};
         uint64_t totalReportedTokens{131072};
@@ -54,6 +57,14 @@ class AssistantTask {
         // Empty permits inspection only. Every staged command must be authorized here.
         QStringList allowedCommands;
         Limits limits;
+        ToolMode toolMode{ToolMode::LegacyV6};
+        // Compact grants are selected by the host. A query list narrows eligible reads.
+        std::optional<QStringList> allowedQueries;
+        bool allowReportRead{};
+        // The backend must use a host-bound selection for public reports if enabled.
+        bool reportSelectionBound{};
+        // The override command must also appear in allowedCommands.
+        bool allowPlacementParameterOverrides{};
     };
     using Clock = StagingSession::Clock;
     using Now = StagingSession::Now;
@@ -87,7 +98,12 @@ class AssistantTask {
     Phase phase_{Phase::Ready};
     QString taskId_, documentId_, revision_, draft_, attempt_, modelText_;
     QJsonArray tools_, messages_;
+    std::unique_ptr<AssistantToolGroups> toolGroups_;
+    QJsonArray toolBytesPerTurn_;
+    qint64 cumulativeToolBytes_{};
     QJsonObject sealed_, receipt_, error_, context_, clarification_, draftState_;
+    QJsonObject placementOverrideRequest_;
+    bool placementOverrideConfirmed_{};
     QString clarificationCall_, refusal_;
     std::set<QString> callIds_;
     int turns_{}, calls_{}, retries_{};
@@ -103,4 +119,8 @@ class AssistantTask {
     QJsonObject operation(QString name) const;
     void resolve(const QJsonObject &outcome);
 };
+namespace assistant_detail {
+// The compact read grant is shared by the tool catalog and native dispatch.
+bool compactQueryAllowed(const AssistantTask::Options &options, const QString &name);
+} // namespace assistant_detail
 } // namespace sketchy

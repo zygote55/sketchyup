@@ -1,5 +1,10 @@
 # SketchyUp native Linux build plan
 
+The 1.16 development build integrates [R135](PR_ROADMAP.md#r135) and
+[R136](PR_ROADMAP.md#r136) with the shared desktop proposal host. The
+[external benchmark](../tests/agent_evaluation_v1/LIVE.md) measures a
+separate client workflow. See the [release gates](M10_ACCEPTANCE.md#1160-candidate).
+
 The [1.15.0 release record](verification/G-1.15.0.md) lists the work shipped from
 [Agent workflows and architectural editing](#post-190-plan) and
 [roadmap entries R120–R160](PR_ROADMAP.md#post-190-roadmap). The version numbers

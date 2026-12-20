@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
         check(QRegularExpression("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$").match(args[2]).hasMatch(),
               "Explicit valid model ID");
         prefs.setValue("assistant/chatgptModel", args[2]);
-        prefs.setValue("assistant/consentOpenAI", false);
+        prefs.setValue("assistant/consentOpenAICompactV1", false);
         prefs.setValue("recoverySeconds", 0);
         prefs.sync();
         Window window(nullptr, {.outcomeRoot = root + "/outcomes"});

@@ -1,4 +1,6 @@
 #include "automation/native_assistant_session.hpp"
+#include "automation/commands.hpp"
+#include "core/components.hpp"
 #include "core/entity_measure.hpp"
 #include "io/document_io.hpp"
 #include <QCoreApplication>
@@ -96,11 +98,360 @@ struct Driver {
         return task->result().value("preview").toObject();
     }
 };
+void compactGrant(const QString &path) {
+    Fixture fixture;
+    auto &doc = fixture.doc;
+    const auto placed = createComponent(doc, fixture.body, "Parameter fixture");
+    const auto body = QString::number(placed.instance);
+    const auto definition = QString::number(placed.definition);
+    const auto revisionBeforeDefine = QString::number(doc.revision());
+    executeBatch(doc,
+                 {{"apiVersion", 1},
+                  {"documentId", QString::fromStdString(doc.identity())},
+                  {"expectedRevision", revisionBeforeDefine},
+                  {"commands", QJsonArray{QJsonObject{{"command", "component_parameter.define"},
+                                                      {"definition", definition},
+                                                      {"name", "width"},
+                                                      {"label", "Width"},
+                                                      {"type", "length"},
+                                                      {"mode", "input"},
+                                                      {"expression", "1 m"}}}}});
+    fixture.selection.apply(doc, {{placed.instance, SelectionKind::Body, 0}},
+                            SelectionMode::Replace);
+    const auto original = encodeContainer(doc);
+    const auto revision = QString::number(doc.revision());
+    const QJsonObject begin = operation(doc, "transaction.begin", {{"expectedRevision", revision}});
+    const auto report = query(doc, "report.run", {{"request", QJsonObject{{"metrics", "all"}}}});
+    const auto values = query(doc, "component_parameters.values", {{"body", body}});
+    const auto selectionReport = query(
+        doc, "report.run", {{"request", QJsonObject{{"filters", QJsonObject{{"selection", true}}}}}});
+    const QJsonObject override{{"command", "component_parameter.override"},
+                               {"body", body},
+                               {"values", QJsonObject{{"width", 1.2}}}};
+    NativeAssistantSession session(doc, path, &fixture.selection);
+    rejects("UNSUPPORTED_CAPABILITY", [&] { session.backend().call(report); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] { session.backend().call(values); });
+    AssistantTask::Options options;
+    options.toolMode = AssistantTask::ToolMode::CompactV1;
+    options.allowedCommands = {"component_parameter.override", "component_parameter.promote",
+                               "component.instance", "component.edit_instance", "geometry.translate",
+                               "catalog.import"};
+    const auto denied = session.backend(options).call;
+    rejects("UNSUPPORTED_CAPABILITY", [&] { denied(report); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] { denied(values); });
+    options.allowReportRead = true;
+    options.allowPlacementParameterOverrides = true;
+    const auto call = session.backend(options).call;
+    check(call(report)["data"] == inspectDocument(doc, report, &fixture.selection)["data"],
+          "Granted native quantities use the ordinary read-only report engine");
+    check(call(values)["data"].toObject()["values"].toArray().size() == 1,
+          "A granted native task reads placement values");
+    rejects("UNSUPPORTED_CAPABILITY", [&] { call(selectionReport); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(query(doc, "report.run", {{"request", QJsonObject{{"metrics", QJsonArray{"architecture"}}}}}));
+    });
+    auto boundOptions = options;
+    boundOptions.reportSelectionBound = true;
+    const auto bound = session.backend(boundOptions).call;
+    const auto selected = inspectDocument(doc, selectionReport, &fixture.selection).value("data");
+    fixture.selection.apply(doc, {}, SelectionMode::Replace);
+    check(bound(selectionReport)["data"] == selected,
+          "An explicitly granted selection report uses the task's captured selection");
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(operation(doc, "report.schedule", {{"action", "create"}}));
+    });
+    rejects("UNSUPPORTED_CAPABILITY", [&] { call(query(doc, "catalog.list")); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] { call(query(doc, "style.export")); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] { call(query(doc, "snapshot.begin")); });
+    auto narrowOptions = options;
+    narrowOptions.allowedQueries = QStringList{"document.describe", "style.export"};
+    const auto narrow = session.backend(narrowOptions).call;
+    check(narrow(query(doc, "document.describe"))["query"] == "document.describe",
+          "An eligible query survives the explicit compact read list");
+    rejects("UNSUPPORTED_CAPABILITY", [&] { narrow(report); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] { narrow(query(doc, "style.export")); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(query(doc, "component_parameters.evaluate", {{"definition", definition}}));
+    });
+    const auto draft = call(begin).value("transactionId");
+    const auto denyDraft = denied(begin).value("transactionId");
+    auto append = [&](const QJsonValue &id, QString operationId, int version, QJsonArray commands) {
+        return operation(doc, "transaction.apply",
+                         {{"transactionId", id},
+                          {"operationId", operationId},
+                          {"expectedVersion", version},
+                          {"commands", commands}});
+    };
+    auto inspect = [&](const QJsonValue &id, const QJsonObject &request) {
+        return operation(doc, "transaction.inspect", {{"transactionId", id}, {"request", request}});
+    };
+    rejects("UNSUPPORTED_CAPABILITY", [&] { denied(inspect(denyDraft, report)); });
+    rejects("TRANSACTION_UNAVAILABLE", [&] { call(inspect(denyDraft, report)); });
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        denied(append(denyDraft, "no-write", 0, {override}));
+    });
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(append(draft, "duplicate", 0, {override, override}));
+    });
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(append(draft, "promote", 0,
+                    {QJsonObject{{"command", "component_parameter.promote"}, {"body", body}}}));
+    });
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(append(draft, "catalog", 0, {QJsonObject{{"command", "catalog.import"}}}));
+    });
+    const auto member = doc.instances().at(placed.instance)->members.rbegin()->second;
+    const QJsonObject translate{{"command", "geometry.translate"},
+                                {"body", QString::number(member)},
+                                {"delta", QJsonArray{.1, 0, 0}}};
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(append(draft, "shared", 0,
+                    {QJsonObject{{"command", "component.edit"},
+                                 {"definition", definition},
+                                 {"commands", QJsonArray{translate}}}}));
+    });
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(append(draft, "implicit-promotion", 0,
+                    {QJsonObject{{"command", "component.edit_instance"},
+                                 {"body", body},
+                                 {"commands", QJsonArray{translate}}}}));
+    });
+    auto large = override;
+    large["values"] = QJsonObject{{"width", QString(70000, '1')}};
+    rejects("LIMIT_EXCEEDED", [&] { call(append(draft, "oversize", 0, {large})); });
+    const auto write = append(draft, "one-override", 0, {override});
+    const auto applied = call(write);
+    check(applied["currentVersion"] == 1 && call(write)["replayed"] == true,
+          "An accepted placement override permits an idempotent retry");
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        call(append(draft, "second-override", 1, {override}));
+    });
+    auto draftReport = report;
+    draftReport["expectedRevision"] = applied["proposedRevision"];
+    check(!call(inspect(draft, draftReport))["data"].toObject().isEmpty(),
+          "The same read grant permits in-memory quantities on the private draft");
+    rejects("UNSUPPORTED_CAPABILITY", [&] { call(inspect(draft, selectionReport)); });
+    const auto boundDraft = bound(begin).value("transactionId");
+    rejects("UNSUPPORTED_CAPABILITY", [&] { bound(inspect(boundDraft, selectionReport)); });
+    bound(operation(doc, "transaction.abort", {{"transactionId", boundDraft}}));
+    const auto preview =
+        operation(doc, "transaction.preview", {{"transactionId", draft}, {"expectedVersion", 1}});
+    const auto sealed = call(preview);
+    check(call(preview)["payloadHash"] == sealed["payloadHash"],
+          "An exact preview retry after a lost reply retains the sealed identity");
+    check(!session.previewEdit(sealed)->snapshot().instances().at(placed.instance)->overrides.empty(),
+          "Native host receives private override metadata even without a geometry driver");
+    const auto commit = operation(
+        doc, "transaction.commit",
+        {{"requestId", sealed["requestId"]}, {"payloadHash", sealed["payloadHash"]}});
+    rejects("TRANSACTION_UNAVAILABLE", [&] { denied(commit); });
+    fixture.selection.lock(doc, placed.instance, true);
+    rejects("LOCKED_ENTITY", [&] { call(commit); });
+    check(encodeContainer(doc) == original, "Compact native grant never publishes a locked override");
+
+    auto reference = doc;
+    const auto provisional = placeComponent(reference, placed.definition);
+    const auto provisionalMember = reference.instances().at(provisional.instance)->members.at(
+        doc.instances().at(placed.instance)->members.rbegin()->first);
+    const auto sameDraft = session.backend(options).call;
+    const auto newDraft = sameDraft(begin).value("transactionId");
+    rejects("UNSUPPORTED_CAPABILITY", [&] {
+        sameDraft(append(
+            newDraft, "create-and-edit", 0,
+            {QJsonObject{{"command", "component.instance"},
+                         {"definition", definition},
+                         {"matrix", QJsonArray{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}},
+             QJsonObject{{"command", "component.edit_instance"},
+                         {"body", QString::number(provisional.instance)},
+                         {"commands", QJsonArray{QJsonObject{
+                             {"command", "geometry.translate"},
+                             {"body", QString::number(provisionalMember)},
+                             {"delta", QJsonArray{.1, 0, 0}}}}}}}));
+    });
+    check(sameDraft(operation(doc, "transaction.describe",
+                              {{"transactionId", newDraft}}))["stageVersion"] == 0,
+          "A parametric placement created in the rejected append leaves the draft empty");
+    check(encodeContainer(doc) == original,
+          "Promotion of a placement created inside the draft cannot reach native review");
+}
+void stagedInstancePromotion(const QString &path) {
+    Fixture fixture;
+    auto &doc = fixture.doc;
+    const auto plain = createComponent(doc, fixture.body, "Plain");
+    const auto panel = doc.addFace({{{3, 0, 0}, {5, 0, 0}, {5, 3, 0}, {3, 3, 0}}});
+    const auto parametric = createComponent(doc, panel, "Parameterized");
+    const auto placement = QString::number(plain.instance);
+    const auto definition = QString::number(parametric.definition);
+    auto run = [](Document &candidate, const QJsonArray &commands) {
+        return executeBatch(candidate,
+                            {{"apiVersion", 1},
+                             {"documentId", QString::fromStdString(candidate.identity())},
+                             {"expectedRevision", QString::number(candidate.revision())},
+                             {"commands", commands}},
+                            BatchResponse::Changes);
+    };
+    run(doc, {QJsonObject{{"command", "component_parameter.define"},
+                          {"definition", definition},
+                          {"name", "width"},
+                          {"label", "Width"},
+                          {"type", "length"},
+                          {"mode", "input"},
+                          {"expression", "1 m"}}});
+    const QJsonArray prefix{QJsonObject{{"command", "component.replace"},
+                                       {"body", placement},
+                                       {"definition", definition}},
+                            QJsonObject{{"command", "component_parameter.override"},
+                                        {"body", placement},
+                                        {"values", QJsonObject{{"width", 1.2}}}}};
+    auto ordinary = doc;
+    run(ordinary, prefix);
+    const auto member = ordinary.instances().at(plain.instance)->members.rbegin()->second;
+    const QJsonObject edit{{"command", "component.edit_instance"},
+                           {"body", placement},
+                           {"commands", QJsonArray{QJsonObject{{"command", "geometry.translate"},
+                                                               {"body", QString::number(member)},
+                                                               {"delta", QJsonArray{.1, 0, 0}}}}}};
+    auto combined = prefix;
+    combined.append(edit);
+    ordinary = doc;
+    const auto result = run(ordinary, combined);
+    const auto unique = ordinary.instances().at(plain.instance);
+    check(result["componentOperations"].toArray().last().toObject()["parametersPromoted"] == true &&
+              unique->overrides.empty() &&
+              ordinary.definitions().at(unique->definition)->parameters->parameters[0].expression ==
+                  "1.2 m",
+          "Ordinary scripting still promotes the replacement placement's values");
+
+    AssistantTask::Options options;
+    options.toolMode = AssistantTask::ToolMode::CompactV1;
+    options.provider = "fixture";
+    options.model = "fixture";
+    options.prompt = "Edit a staged component placement.";
+    options.allowedCommands = {"component.replace", "component_parameter.override",
+                               "component.edit_instance", "geometry.translate"};
+    options.allowPlacementParameterOverrides = true;
+    auto exercise = [&](const auto &call) {
+        const auto draft = call(operation(doc, "transaction.begin",
+                                          {{"expectedRevision", QString::number(doc.revision())}}))
+                               .value("transactionId");
+        auto append = [&](const char *id, int version, const QJsonArray &commands) {
+            return operation(doc, "transaction.apply",
+                             {{"transactionId", draft},
+                              {"operationId", id},
+                              {"expectedVersion", version},
+                              {"commands", commands}});
+        };
+        const auto describe = operation(doc, "transaction.describe", {{"transactionId", draft}});
+        rejects("UNSUPPORTED_CAPABILITY", [&] { call(append("combined", 0, combined)); });
+        check(call(describe)["currentVersion"] == 0,
+              "Refusing promotion rolls back earlier commands in the same append");
+        const auto replaceAndOverride = append("replace-and-override", 0, prefix);
+        check(call(replaceAndOverride)["currentVersion"] == 1 &&
+                  call(replaceAndOverride)["replayed"] == true,
+              "The valid prefix can be staged and retried after a rejected append");
+        const auto promote = append("implicit-promotion", 1, {edit});
+        rejects("UNSUPPORTED_CAPABILITY", [&] { call(promote); });
+        rejects("UNSUPPORTED_CAPABILITY", [&] { call(promote); });
+        const auto state = call(describe);
+        check(state["currentVersion"] == 1 && state["commandCount"] == 2,
+              "Refusing promotion and retrying it preserves the accepted prefix");
+        return call(operation(doc, "transaction.preview",
+                              {{"transactionId", draft}, {"expectedVersion", 1}}));
+    };
+    const auto model = path + ".sketchyup";
+    saveDocument(doc, model);
+    const auto original = encodeContainer(doc);
+    {
+        NativeAssistantSession session(doc, path + "-native");
+        const auto sealed = exercise(session.backend(options).call);
+        const auto staged = session.previewEdit(sealed);
+        const auto binding = staged->snapshot().instances().at(plain.instance);
+        check(binding->definition == parametric.definition && binding->overrides.contains("width"),
+              "Private preview retains the override on the replacement placement");
+        check(encodeContainer(doc) == original, "Compact native staging leaves the model unchanged");
+    }
+    {
+        AutomationSession session({model, {}, path + "-automation"});
+        AssistantTask task(session, options);
+        auto tool = [&](const QString &name, const QJsonObject &arguments) {
+            const auto request = task.nextRequest();
+            check(request.has_value(), "Session-backed task issues a provider request");
+            const auto attempt = request->value("attemptId").toString();
+            AssistantReply reply;
+            reply.calls.push_back({attempt, name, arguments});
+            check(task.accept(attempt, reply), "Session-backed task accepts the reply");
+            const auto message = task.transcript().last().toObject();
+            const auto data = message["data"].toObject();
+            if (message["isError"].toBool())
+                throw InspectionError(data["code"].toString().toStdString(),
+                                      data["message"].toString().toStdString());
+            return data;
+        };
+        tool("assistant.load_tool_groups",
+             {{"groups", QJsonArray{"components", "geometry", "parameters"}}});
+        exercise([&](const QJsonObject &request) {
+            return tool(request["operation"].toString(), request);
+        });
+        check(task.phase() == AssistantTask::Phase::PreviewReady &&
+                  encodeContainer(session.document()) == original,
+              "The session-backed compact task previews only the accepted prefix");
+        task.cancel();
+    }
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QTemporaryDir files;
         check(files.isValid(), "Native session test directory");
+        compactGrant(files.path() + "/compact-grant");
+        stagedInstancePromotion(files.path() + "/staged-instance-promotion");
+        for (const auto mode : {AssistantTask::ToolMode::CompactV1,
+                                AssistantTask::ToolMode::LegacyV6}) {
+            Fixture fixture;
+            auto &doc = fixture.doc;
+            auto now = AssistantTask::Clock::now();
+            auto config = nativeAssistantTransactionOptions();
+            config.monotonic = [&] { return now; };
+            NativeAssistantSession session(
+                doc, files.filePath("retry-" + QString::number(int(mode))), &fixture.selection, {}, config);
+            AssistantTask::Options options;
+            options.toolMode = mode;
+            options.allowedCommands = {"geometry.translate"};
+            const auto call = session.backend(options).call;
+            const auto begin = operation(doc, "transaction.begin",
+                                         {{"expectedRevision", QString::number(doc.revision())},
+                                          {"ttlSeconds", 30}});
+            const auto first = call(begin).value("transactionId");
+            now += std::chrono::seconds(31);
+            for (int attempt = 0; attempt < 2; ++attempt)
+                rejects("TRANSACTION_EXPIRED", [&] {
+                    call(operation(doc, "transaction.describe", {{"transactionId", first}}));
+                });
+            const auto next = call(begin).value("transactionId");
+            const QJsonObject translate{{"command", "geometry.translate"},
+                                        {"body", QString::number(fixture.body)},
+                                        {"delta", QJsonArray{.1, 0, 0}}};
+            call(operation(doc, "transaction.apply", {{"transactionId", next},
+                                                      {"expectedVersion", 0},
+                                                      {"operationId", "move"},
+                                                      {"commands", QJsonArray{translate}}}));
+            fixture.selection.lock(doc, fixture.body, true);
+            const auto preview = operation(doc, "transaction.preview",
+                                           {{"transactionId", next}, {"expectedVersion", 1}});
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                try {
+                    call(preview);
+                } catch (const InspectionError &error) {
+                    check(error.code() == "LOCKED_ENTITY" && error.details()["draftRetired"] == true,
+                          "A locked native draft reports its retirement even after a lost reply");
+                    continue;
+                }
+                throw std::runtime_error("Expected the locked native preview to be refused");
+            }
+            const auto retry = call(begin).value("transactionId");
+            check(retry != next && retry != first, "Expired and refused drafts release the task");
+            call(operation(doc, "transaction.abort", {{"transactionId", retry}}));
+        }
         for (const auto action : {"apply", "review-expire", "expire", "cancel", "stale"}) {
             Fixture fixture;
             auto &doc = fixture.doc;

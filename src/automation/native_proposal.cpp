@@ -3,6 +3,7 @@
 #include "automation/compact_targets.hpp"
 #include "automation/inspection_session.hpp"
 #include "automation/inspection_validation.hpp"
+#include "automation/native_assistant_grant.hpp"
 #include "automation/native_assistant_session.hpp"
 #include "automation/transactions.hpp"
 #include <QCryptographicHash>
@@ -24,6 +25,8 @@ constexpr auto terminalLifetime = 5min;
 constexpr auto expired = "EXPIRED";
 constexpr auto stale = "STALE_REVISION";
 constexpr auto discarded = "DISCARDED";
+constexpr auto locked = "LOCKED_ENTITY";
+using assistant_detail::NativeAssistantGrant;
 
 [[noreturn]] void fail(const char *code, const char *message) {
     throw InspectionError(code, message);
@@ -145,8 +148,9 @@ struct NativeProposalService::State {
     size_t nextTerminal{};
     Pair embeddedPair;
     QString embeddedDraft;
-    QJsonObject embeddedOutcome;
-    bool active{};
+    QJsonObject embeddedOutcome, embeddedPairOutcome, embeddedPreviewRequest, embeddedPreview;
+    std::optional<NativeAssistantGrant> embeddedGrant;
+    bool embeddedHasRetirementReceipt{}, embeddedRetiredUnsealed{}, active{};
 
     State(Document &doc, QString root, Options opts)
         : document(doc), outcomes(std::move(root)), options(std::move(opts)),
@@ -292,19 +296,25 @@ struct NativeProposalService::State {
                 }
             }
         } catch (const InspectionError &error) {
+            if (task.origin == Origin::Embedded && embeddedGrant &&
+                (task.record.phase == Phase::Draft || embeddedPreview.isEmpty()) &&
+                error.code() == locked)
+                return locked;
             return error.code() == "STAGE_UNAVAILABLE" ? expired : stale;
         } catch (const CompactTargetError &) {
             return stale;
         }
         return {};
     }
-    void eligible(const Slot &task) const {
-        const auto reason = ineligible(task);
+    static void requireEligible(const QString &reason) {
         if (reason == expired)
             fail("TRANSACTION_EXPIRED", "The proposal lease has expired.");
+        if (reason == locked)
+            fail(locked, "The proposed edit affects a locked native entity.");
         if (!reason.isEmpty())
             fail("STALE_REVISION", "The model or an authorized target changed.");
     }
+    void eligible(const Slot &task) const { requireEligible(ineligible(task)); }
     QJsonObject draftInfo(const Slot &task) const {
         return {{"status", "draft"}, {"draftHandle", task.record.draftHandle},
                 {"stageVersion", task.record.version}, {"baseRevision", QString::number(task.revision)},
@@ -353,7 +363,13 @@ struct NativeProposalService::State {
         auto &task = *slot;
         if (task.origin == Origin::Embedded) {
             embeddedPair = task.pair;
+            embeddedPairOutcome = outcome;
             embeddedOutcome = outcome;
+            embeddedRetiredUnsealed = false;
+            const auto reason = outcome["result"].toObject().value("reason");
+            embeddedHasRetirementReceipt = embeddedGrant && outcome["status"] == "aborted" &&
+                                 (reason == expired || reason == "expired_before_commit" ||
+                                  reason == locked);
         } else if (grant && task.record.generation == generation) {
             auto r = std::move(task.record);
             r.phase = Phase::Terminal;
@@ -426,9 +442,16 @@ struct NativeProposalService::State {
         if (slot->record.phase == Phase::Draft) {
             const QJsonObject outcome{{"status", "aborted"},
                                       {"result", QJsonObject{{"reason", reason}}}};
-            if (slot->origin == Origin::Embedded)
-                embeddedOutcome = outcome;
+            const bool embedded = slot->origin == Origin::Embedded;
+            const auto draft = slot->transactionId;
             drop();
+            if (embedded) {
+                embeddedOutcome = outcome;
+                embeddedHasRetirementReceipt = embeddedGrant && (reason == expired || reason == locked);
+                embeddedRetiredUnsealed = !draft.isEmpty() && draft == embeddedDraft;
+                if (embeddedHasRetirementReceipt && embeddedRetiredUnsealed)
+                    embeddedGrant->releaseOverride(draft);
+            }
             return outcome;
         }
         if (slot->record.phase != Phase::Pending)
@@ -443,9 +466,7 @@ struct NativeProposalService::State {
         if (reason.isEmpty())
             return;
         retire(reason);
-        if (reason == expired)
-            fail("TRANSACTION_EXPIRED", "The proposal lease has expired.");
-        fail("STALE_REVISION", "The model or an authorized target changed.");
+        requireEligible(reason);
     }
     void tick() {
         const auto time = now();
@@ -458,6 +479,20 @@ struct NativeProposalService::State {
         if (!reason.isEmpty())
             retire(std::move(reason));
     }
+    Slot embeddedSlot() const {
+        Slot task;
+        task.base = document.saveStamp();
+        task.revision = document.revision();
+        task.record.deadline = Clock::time_point::max();
+        return task;
+    }
+    [[noreturn]] void rejectRetiredEmbeddedDraft() const {
+        const auto reason = embeddedOutcome.value("result").toObject().value("reason");
+        const auto error = reason == locked
+                               ? InspectionError(locked, "The proposed edit affects a locked native entity.")
+                               : InspectionError("TRANSACTION_EXPIRED", "The proposal lease has expired.");
+        throw assistant_detail::retiredNativeDraft(error, embeddedDraft, embeddedRetiredUnsealed);
+    }
     QJsonObject stageBegin(Slot &task, const QJsonObject &arguments) {
         ensureActor();
         const auto reply = dispatcher->execute(arguments);
@@ -465,6 +500,10 @@ struct NativeProposalService::State {
         if (task.origin == Origin::Embedded) {
             embeddedDraft = task.transactionId;
             embeddedOutcome = {};
+            embeddedPreviewRequest = {};
+            embeddedPreview = {};
+            embeddedHasRetirementReceipt = false;
+            embeddedRetiredUnsealed = false;
         }
         task.record.deadline = engineDraft(task).expires;
         return reply;
@@ -1029,6 +1068,7 @@ bool NativeProposalService::retireForClose() {
         record.proof.clear();
         state_->retire("DOCUMENT_CLOSED");
     }
+    state_->embeddedHasRetirementReceipt = false;
     return !state_->slot;
 }
 
@@ -1045,16 +1085,19 @@ void NativeProposalService::reserveEmbedded() {
     state_->embeddedPair = {};
     state_->embeddedDraft.clear();
     state_->embeddedOutcome = {};
-    State::Slot task;
-    task.base = state_->document.saveStamp();
-    task.revision = state_->document.revision();
-    task.record.deadline = Clock::time_point::max();
-    state_->slot = std::move(task);
+    state_->embeddedPairOutcome = {};
+    state_->embeddedPreviewRequest = {};
+    state_->embeddedPreview = {};
+    state_->embeddedGrant.reset();
+    state_->embeddedHasRetirementReceipt = false;
+    state_->embeddedRetiredUnsealed = false;
+    state_->slot = state_->embeddedSlot();
 }
 void NativeProposalService::releaseEmbedded() {
     auto guard = state_->mutate();
     if (state_->slot && state_->slot->origin == Origin::Embedded)
         state_->retire(discarded);
+    state_->embeddedHasRetirementReceipt = false;
     state_->inspection.clear();
 }
 std::optional<NativeProposalService::Review> NativeProposalService::embeddedReview() const {
@@ -1064,9 +1107,21 @@ std::optional<NativeProposalService::Review> NativeProposalService::embeddedRevi
     return state_->review();
 }
 AssistantBackend NativeProposalService::embeddedBackend() {
+    return makeEmbeddedBackend(nullptr);
+}
+AssistantBackend NativeProposalService::embeddedBackend(const AssistantTask::Options &options) {
+    return makeEmbeddedBackend(&options);
+}
+AssistantBackend
+NativeProposalService::makeEmbeddedBackend(const AssistantTask::Options *options) {
     state_->read();
     if (!state_->slot || state_->slot->origin != Origin::Embedded)
         fail("INVALID_STATE", "Reserve the native modeling slot before starting an assistant task.");
+    if (options) {
+        if (state_->embeddedGrant || !state_->embeddedDraft.isEmpty())
+            fail("INVALID_STATE", "Bind the assistant grant once before staging.");
+        state_->embeddedGrant.emplace(*options, state_->document, state_->options.selection);
+    }
     const auto generation = state_->embeddedGeneration;
     return {
         [this, generation](const QJsonObject &request) -> QJsonObject {
@@ -1079,8 +1134,13 @@ AssistantBackend NativeProposalService::embeddedBackend() {
             checkAutomationDepth(bytes);
             if (request.contains("query") == request.contains("operation"))
                 fail("INVALID_REQUEST", "Use exactly one native request discriminator.");
-            if (request.contains("query"))
-                return state_->inspection.execute(state_->document, request, state_->options.selection);
+            auto *grant = state_->embeddedGrant ? &*state_->embeddedGrant : nullptr;
+            if (request.contains("query")) {
+                NativeAssistantGrant::authorizeQuery(grant, request, false);
+                return state_->inspection.execute(
+                    state_->document, request,
+                    NativeAssistantGrant::querySelection(grant, request, state_->options.selection));
+            }
 
             const auto operation = request["operation"].toString();
             const auto catalog = transactionCatalog(state_->options.transactions.staging.maximumTtlSeconds);
@@ -1089,12 +1149,16 @@ AssistantBackend NativeProposalService::embeddedBackend() {
                 const auto spec = value.toObject();
                 if (spec["name"] != operation)
                     continue;
-                inspection_detail::validateParameters(request, spec["parameters"].toObject());
+                // The dispatcher validates apply after the task grant rejects forbidden commands.
+                if (!grant || operation != "transaction.apply")
+                    inspection_detail::validateParameters(request, spec["parameters"].toObject());
                 registered = true;
                 break;
             }
             if (!registered)
                 fail("UNSUPPORTED_CAPABILITY", "The native assistant exposes registered transactions.");
+            if (request["apiVersion"] != 1)
+                fail("UNSUPPORTED_VERSION", "Transactions require API version 1.");
             if (request["documentId"] != state_->documentId())
                 fail("WRONG_DOCUMENT", "The transaction targets another document.");
             const bool ownsSlot = state_->slot && state_->slot->origin == Origin::Embedded;
@@ -1102,7 +1166,7 @@ AssistantBackend NativeProposalService::embeddedBackend() {
             if (operation == "transaction.status" || operation == "transaction.commit" ||
                 operation == "transaction.cancel") {
                 if (!state_->embeddedPair.requestId.isEmpty() && state_->embeddedPair == pair)
-                    return state_->embeddedOutcome;
+                    return state_->embeddedPairOutcome;
                 if (!ownsSlot || state_->slot->pair != pair)
                     unavailable();
                 if (operation == "transaction.status" ||
@@ -1123,35 +1187,106 @@ AssistantBackend NativeProposalService::embeddedBackend() {
                     return state_->retire(reason.isEmpty() ? QString(discarded) : reason);
                 // The assistant can abandon its staging and start over in
                 // this same task. The panel releases the reservation at task end.
+                const auto draft = task.transactionId;
                 state_->dropStage();
+                if (grant)
+                    grant->releaseOverride(draft);
                 task.record.deadline = Clock::time_point::max();
                 state_->embeddedOutcome = {
                     {"status", "aborted"}, {"result", QJsonObject{{"reason", discarded}}}};
                 return state_->embeddedOutcome;
             }
-            if (!ownsSlot)
+            if (!ownsSlot) {
+                if (grant && state_->embeddedHasRetirementReceipt) {
+                    if (!state_->embeddedDraft.isEmpty() &&
+                        request["transactionId"] == state_->embeddedDraft)
+                        state_->rejectRetiredEmbeddedDraft();
+                    if (operation == "transaction.begin") {
+                        if (!state_->embeddedRetiredUnsealed)
+                            fail("STAGE_LIMIT", "This task already sealed a proposal.");
+                        state_->ready();
+                        state_->idle();
+                        if (state_->slot)
+                            fail("PROPOSAL_BUSY", "A modeling task is already under preparation or review.");
+                        auto task = state_->embeddedSlot();
+                        auto reply = state_->stageBegin(task, request);
+                        state_->slot = std::move(task);
+                        return reply;
+                    }
+                }
                 fail("TRANSACTION_UNAVAILABLE", "The embedded task has released its modeling slot.");
+            }
             auto &task = *state_->slot;
             state_->ready();
             state_->idle();
-            state_->eligible(task);
             if (operation == "transaction.begin") {
-                if (!task.transactionId.isEmpty())
+                state_->eligible(task);
+                if (!task.transactionId.isEmpty() || task.record.phase != State::Phase::Draft)
                     fail("PROPOSAL_BUSY", "The embedded task already has a private draft.");
                 return state_->stageBegin(task, request);
             }
-            if (task.transactionId.isEmpty() || request["transactionId"] != task.transactionId)
-                unavailable();
-            if (operation == "transaction.preview") {
-                const auto version = request["expectedVersion"].toInt();
-                auto result = state_->seal(task, version);
-                if (result["status"] == "unknown" || result["status"] == "retiring")
-                    fail("OUTCOME_UNKNOWN", "The native proposal requires reconciliation.");
-                if (result["status"] != "sealed")
-                    fail("TRANSACTION_EXPIRED", "The proposal retired before review.");
-                return result;
+            if (grant && operation == "transaction.preview" &&
+                request == state_->embeddedPreviewRequest && task.record.phase == State::Phase::Pending) {
+                const auto reason = state_->ineligible(task);
+                if (!reason.isEmpty()) {
+                    const auto outcome = state_->retire(reason);
+                    if (outcome["status"] != "aborted")
+                        fail("OUTCOME_UNKNOWN", "The native proposal requires reconciliation.");
+                    if (state_->embeddedHasRetirementReceipt)
+                        state_->rejectRetiredEmbeddedDraft();
+                    State::requireEligible(reason);
+                }
+                auto receipt = state_->embeddedPreview;
+                receipt["expiresInMs"] = remaining(task.record.deadline, state_->now());
+                return receipt;
             }
-            return state_->dispatcher->execute(request);
+            if (task.transactionId.isEmpty() || request["transactionId"] != task.transactionId) {
+                if (grant)
+                    fail("TRANSACTION_UNAVAILABLE", "The embedded draft is unavailable.");
+                unavailable();
+            }
+            const auto reason = state_->ineligible(task);
+            if (grant && (reason == expired || reason == locked)) {
+                state_->retire(reason);
+                state_->rejectRetiredEmbeddedDraft();
+            }
+            State::requireEligible(reason);
+            if (operation == "transaction.inspect")
+                NativeAssistantGrant::authorizeQuery(grant, request["request"].toObject(), true);
+            try {
+                if (operation == "transaction.preview") {
+                    auto result = state_->seal(task, request["expectedVersion"].toInt());
+                    if (result["status"] == "unknown" || result["status"] == "retiring")
+                        fail("OUTCOME_UNKNOWN", "The native proposal requires reconciliation.");
+                    if (result["status"] != "sealed") {
+                        if (grant && state_->embeddedHasRetirementReceipt)
+                            state_->rejectRetiredEmbeddedDraft();
+                        fail("TRANSACTION_EXPIRED", "The proposal retired before review.");
+                    }
+                    if (grant) {
+                        state_->embeddedPreviewRequest = request;
+                        state_->embeddedPreview = result;
+                    }
+                    return result;
+                }
+                const auto dispatch = [this, grant](const QJsonObject &call) {
+                    return state_->dispatcher->execute(
+                        call, InspectionSurface::Shared,
+                        grant && grant->compact() ? InstanceEditPolicy::RejectImplicitPromotion
+                                                  : InstanceEditPolicy::AllowImplicitPromotion);
+                };
+                return operation == "transaction.apply"
+                           ? NativeAssistantGrant::apply(grant, request, dispatch)
+                           : dispatch(request);
+            } catch (const InspectionError &error) {
+                if (grant && error.code() == "TRANSACTION_EXPIRED" &&
+                    state_->slot && state_->slot->record.phase == State::Phase::Draft)
+                    state_->retire(expired);
+                if (grant && state_->embeddedHasRetirementReceipt &&
+                    request["transactionId"] == state_->embeddedDraft)
+                    state_->rejectRetiredEmbeddedDraft();
+                throw;
+            }
         },
         [this, generation] {
             state_->checkBinding();

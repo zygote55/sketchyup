@@ -294,7 +294,8 @@ QJsonObject AutomationSession::compactOutcome(
         transactions_->releaseCompact(id);
     return result;
 }
-QJsonObject AutomationSession::dispatch(const QJsonObject &request, InspectionSurface surface) {
+QJsonObject AutomationSession::dispatch(const QJsonObject &request, InspectionSurface surface,
+                                       InstanceEditPolicy instanceEdits) {
     (void)actor_->document();
     if (closed_)
         fail("SESSION_CLOSED", "Session has closed");
@@ -331,7 +332,7 @@ QJsonObject AutomationSession::dispatch(const QJsonObject &request, InspectionSu
         inspection_detail::validateParameters(request, reportScheduleSchema());
         return reportScheduleOperation(actor_->document(), request, reportScheduleStorePath());
     }
-    return transactions_->execute(request, surface);
+    return transactions_->execute(request, surface, instanceEdits);
 }
 QJsonObject automationFailure(const std::exception &error) {
     QString code = "INVALID_OPERATION";

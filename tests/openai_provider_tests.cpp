@@ -232,6 +232,59 @@ int main(int argc, char **argv) {
         };
         for (bool plan : {false, true}) {
             auto model = session();
+            auto compact = options();
+            compact.toolMode = AssistantTask::ToolMode::CompactV1;
+            AssistantTask task(*model, compact);
+            OpenAiConversation conversation(plan);
+            const auto first = task.nextRequest();
+            check(first.has_value(), "Initial compact request");
+            const auto wire = conversation.request(*first);
+            check(alias(wire, "assistant.search_tools") == "assistant-search_tools" &&
+                      alias(wire, "document.describe") == "document-describe",
+                  "Compact aliases preserve logical tool names");
+
+            const auto state =
+                model->execute({{"apiVersion", 1}, {"operation", "session.describe"}});
+            const QJsonObject read{{"apiVersion", 1},
+                                   {"query", "document.describe"},
+                                   {"documentId", state.value("documentId")},
+                                   {"expectedRevision", state.value("revision")}};
+            const auto search = call(wire, "assistant.search_tools",
+                                     {{"text", "geometry.diagnose"}}, 0);
+            const auto load = call(wire, "assistant.load_tool_groups",
+                                   {{"groups", QJsonArray{"geometry"}}}, 2);
+            const auto mixed = conversation.decode(json(completed(QJsonArray{search, load})));
+            check(mixed.calls.size() == 2 &&
+                      mixed.calls[0].refusal["code"] == "BATCH_NOT_READ_ONLY" &&
+                      mixed.calls[1].refusal["code"] == "BATCH_NOT_READ_ONLY",
+                  "Group changes remain outside compact read batches");
+
+            const auto reads = conversation.decode(json(completed(
+                QJsonArray{search, call(wire, "document.describe", read, 1)})));
+            check(reads.calls.size() == 2 && reads.calls[0].refusal.isEmpty() &&
+                      reads.calls[1].refusal.isEmpty() &&
+                      task.accept(first->value("attemptId").toString(), reads) &&
+                      task.refusal().isEmpty(),
+                  "OpenAI accepts discovery batched with a document read");
+            conversation.accepted();
+            const auto second = task.nextRequest();
+            check(second.has_value(), "Compact request after discovery batch");
+            conversation.request(*second);
+            const auto loadReply = conversation.decode(json(completed(QJsonArray{load})));
+            check(task.accept(second->value("attemptId").toString(), loadReply) &&
+                      task.refusal().isEmpty(),
+                  "Group load executes alone");
+            conversation.accepted();
+
+            const auto third = task.nextRequest();
+            check(third.has_value(), "Compact request with geometry group");
+            const auto loadedWire = conversation.request(*third);
+            check(alias(loadedWire, "geometry.diagnose") == "geometry-diagnose" &&
+                      alias(loadedWire, "document.describe") == alias(wire, "document.describe"),
+                  "Aliases stay stable after a group changes the advertised catalog");
+        }
+        for (bool plan : {false, true}) {
+            auto model = session();
             AssistantTask task(*model, options());
             OpenAiConversation conversation(plan);
             const auto next = task.nextRequest();

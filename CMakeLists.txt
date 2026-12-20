@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(SketchyUp VERSION 1.15.0 LANGUAGES CXX)
+project(SketchyUp VERSION 1.16.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -440,6 +440,7 @@ if(SKETCHYUP_BUILD_DESKTOP OR SKETCHYUP_BUILD_CLI OR SKETCHYUP_BUILD_FUZZERS)
     set_tests_properties(text_geometry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_IM_MODULE=compose")
   endif()
   add_library(sketchyup_io src/io/skp_package.cpp src/io/skp_import.cpp src/io/import_refusal.cpp src/io/skp_worker.cpp src/io/ifc_package.cpp src/io/ifc_import.cpp src/io/ifc_export.cpp src/io/ifc_worker.cpp src/io/step_worker.cpp src/io/step_export.cpp src/io/ifc_worker_run.cpp src/io/assembly_source.cpp src/automation/optional_capabilities.cpp src/automation/presentation_export.cpp src/automation/presentation_export.hpp src/automation/extension_worker.cpp src/automation/extension_sandbox_policy.cpp src/automation/extension_store.cpp src/automation/extension.cpp src/io/library_catalog.cpp src/io/component_library.cpp src/io/library_bundle.cpp src/io/catalog_io.cpp src/io/catalog_insert.cpp src/io/measured_request.cpp src/io/measured_export.cpp src/io/measured_drawing.cpp src/io/drawing_view.cpp src/io/drawing_items.cpp src/io/drawing_sheet_paint.cpp src/io/sheet_export.cpp src/io/credit_strip.cpp src/io/dxf_export.cpp src/io/dxf_import.cpp src/io/dxf_source.cpp src/io/terrain_source.cpp src/io/terrain_import.cpp src/io/geotiff.cpp src/io/geotiff_terrain.cpp src/io/new_file.cpp src/io/report_csv.cpp src/io/component_parameters_io.cpp src/io/pdf_info.cpp src/io/stl_export.cpp src/io/stl_import.cpp src/io/stl_source.cpp src/io/obj_export.cpp src/io/obj_import.cpp src/io/obj_material.cpp src/io/obj_source.cpp src/io/gltf_import.cpp src/io/gltf_package.cpp src/io/native_format.cpp src/integrations/animation_capture.cpp src/automation/reference_image_commands.cpp src/io/reference_image_io.cpp src/io/world_file.cpp src/io/image_refusal.cpp src/io/orthophoto_import.cpp src/automation/solar_commands.cpp src/io/solar_io.cpp src/io/terrain_io.cpp src/automation/terrain_commands.cpp src/automation/text_commands.cpp src/io/text_source_io.cpp src/text/text_worker.cpp src/automation/annotation_commands.cpp src/automation/section_commands.cpp src/automation/scene_commands.cpp src/automation/presentation_commands.cpp src/automation/style_commands.cpp src/automation/catalog_commands.cpp src/automation/style_catalog_cli.cpp src/automation/drawing_sheet_commands.cpp src/automation/component_parameter_commands.cpp src/io/scenes_io.cpp src/io/presentation_io.cpp src/io/drawing_sheets_io.cpp src/io/drawing_items_io.cpp src/io/annotations_io.cpp src/io/sections_io.cpp src/io/model_style_io.cpp src/io/style_bundle.cpp src/automation/texture_commands.cpp src/automation/site_recipe.cpp src/automation/furniture_recipe.cpp src/automation/stair_recipe.cpp src/automation/roof_recipe.cpp src/automation/measurement_assertions.cpp src/automation/hosted_commands.cpp src/io/hosted_components_io.cpp src/automation/native_assistant_session.cpp src/integrations/render_snapshot.cpp src/integrations/glb_export.cpp src/automation/model_recipes.cpp src/automation/assistant.cpp src/automation/local_mcp.cpp src/automation/mcp.cpp src/automation/compact_mcp.cpp src/automation/recipe.cpp src/automation/session.cpp src/automation/transactions.cpp src/automation/transaction_catalog.cpp src/automation/transaction_coordinator.cpp src/io/outcome_store.cpp src/automation/staging.cpp src/automation/inspection_session.cpp src/automation/inspection.cpp src/automation/report_commands.cpp src/automation/report_schedules.cpp src/automation/history.cpp src/io/recovery.cpp src/io/formline.cpp src/automation/entity_info.cpp src/io/assets.cpp src/io/texture_image.cpp src/io/procedural_textures.cpp src/io/texture_presets.cpp src/io/document_io.cpp src/io/container.cpp src/io/save.cpp src/automation/commands.cpp src/automation/component_scope.cpp src/automation/catalog.cpp src/automation/measurements.cpp)
+  target_sources(sketchyup_io PRIVATE src/automation/assistant_tool_groups.cpp)
   target_sources(sketchyup_io PRIVATE src/io/preview_projection.cpp src/automation/preview_worker.cpp
     src/automation/proposal_comparison.cpp src/automation/compact_export.cpp
     src/automation/pdf_worker.cpp src/automation/native_proposal.cpp)
@@ -744,7 +745,7 @@ if(SKETCHYUP_BUILD_DESKTOP OR SKETCHYUP_BUILD_CLI OR SKETCHYUP_BUILD_FUZZERS)
     add_test(NAME provider_release_corpus COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/provider_release_corpus_tests.py"
       $<TARGET_FILE:provider_trial>)
-    # Includes 25 replayed provider_trial runs with undo/recovery postconditions.
+    # Replay both provider surfaces with undo and recovery postconditions.
     set_tests_properties(provider_release_corpus PROPERTIES TIMEOUT 600)
     add_executable(ollama_provider_tests tests/ollama_provider_tests.cpp)
     target_link_libraries(ollama_provider_tests PRIVATE sketchyup_providers)
@@ -1154,6 +1155,13 @@ if(SKETCHYUP_BUILD_DESKTOP OR SKETCHYUP_BUILD_CLI OR SKETCHYUP_BUILD_FUZZERS)
     add_executable(assistant_tests tests/assistant_tests.cpp)
     target_link_libraries(assistant_tests PRIVATE sketchyup_io)
     add_test(NAME assistant COMMAND assistant_tests)
+    add_executable(assistant_groups_tests tests/assistant_groups_tests.cpp)
+    target_link_libraries(assistant_groups_tests PRIVATE sketchyup_io)
+    add_test(NAME assistant_groups COMMAND assistant_groups_tests)
+    add_executable(assistant_quantities_tests tests/assistant_quantities_tests.cpp)
+    target_link_libraries(assistant_quantities_tests PRIVATE sketchyup_io)
+    add_test(NAME assistant_quantities COMMAND assistant_quantities_tests
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/provider-release-corpus-v7-supplement.json")
     if(SKETCHYUP_BUILD_CLI)
       add_executable(mcp_tests tests/mcp_tests.cpp)
       target_link_libraries(mcp_tests PRIVATE sketchyup_io)
@@ -1574,6 +1582,13 @@ if(SKETCHYUP_BUILD_CLI)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_evaluation_v1/run.py"
       --cli $<TARGET_FILE:sketchyup-cli> --history $<TARGET_FILE:agent_evaluation_history>)
     set_tests_properties(agent_evaluation_v1 PROPERTIES TIMEOUT 180)
+    # Only simulations and local provider fixtures run under CTest.
+    add_test(NAME agent_evaluation_live_provider_v1 COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_evaluation_v1/test_live_provider.py")
+    add_test(NAME agent_evaluation_live_runner_v1 COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_evaluation_v1/test_live.py"
+      --cli $<TARGET_FILE:sketchyup-cli> --history $<TARGET_FILE:agent_evaluation_history>)
+    set_tests_properties(agent_evaluation_live_runner_v1 PROPERTIES TIMEOUT 300)
     # Compare both profiles without concurrent CTest jobs distorting local timings.
     add_test(NAME agent_evaluation_matched_regressions_v1 COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_evaluation_v1/test_matched.py")
@@ -2129,7 +2144,8 @@ install(FILES docs/decisions/0043-planar-offset.md docs/decisions/0044-profile-s
 install(FILES examples/wall-plan.json examples/wall-slide.json
   examples/architecture-plan.sketchyup examples/architecture-revision.json DESTINATION share/doc/sketchyup/examples)
 install(FILES docs/decisions/0187-wall-graph.md docs/decisions/0191-driving-dimensions.md DESTINATION share/doc/sketchyup/decisions)
-install(FILES docs/verification/F09-wall-plan.md docs/verification/F10-linked-plan.md DESTINATION share/doc/sketchyup/verification)
+install(FILES docs/verification/F09-wall-plan.md docs/verification/F10-linked-plan.md
+  docs/verification/R136-embedded-assistant.md DESTINATION share/doc/sketchyup/verification)
 install(FILES docs/WALL_PLAN.md DESTINATION share/doc/sketchyup)
 install(FILES examples/planar-offset.json examples/profile-sweep.json DESTINATION share/doc/sketchyup/examples)
 install(FILES docs/decisions/0045-face-intersections.md DESTINATION share/doc/sketchyup/decisions)

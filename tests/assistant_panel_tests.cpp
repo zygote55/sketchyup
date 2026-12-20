@@ -1,5 +1,8 @@
 #include "app/surface_format.hpp"
 #include "app/window.hpp"
+#include "automation/commands.hpp"
+#include "automation/native_proposal.hpp"
+#include "core/components.hpp"
 #include "core/edge_appearance.hpp"
 #include "integrations/credential_store.hpp"
 #include "integrations/openai_provider.hpp"
@@ -259,6 +262,195 @@ void modeling(Network &network, Document &doc) {
         return Response{200, 1, json(completed(QJsonArray{call(request, operation, args, turn)}))};
     };
 }
+void compactPermissions(AssistantPanel::HostServices services) {
+    Network network;
+    services.network = &network;
+    Window window(nullptr, services);
+    window.resize(1200, 850);
+    window.show();
+    nativeFocus(window);
+    window.findChild<QAction *>("view.assistant")->trigger();
+    auto &panel = *window.assistantPanel();
+    auto &doc = window.document();
+    const auto face = doc.addFace({{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}});
+    const auto placement = createComponent(doc, face, "Fixture placement");
+    const auto documentId = QString::fromStdString(doc.identity());
+    executeBatch(doc, {{"apiVersion", 1},
+                       {"documentId", documentId},
+                       {"expectedRevision", QString::number(doc.revision())},
+                       {"commands", QJsonArray{QJsonObject{
+                           {"command", "component_parameter.define"},
+                           {"definition", QString::number(placement.definition)},
+                           {"name", "width"},
+                           {"label", "Width"},
+                           {"type", "length"},
+                           {"mode", "input"},
+                           {"expression", "1 m"}}}}});
+    window.viewport()->refresh();
+    panel.refresh();
+    const auto revision = QString::number(doc.revision());
+    const auto history = doc.history().total;
+    auto *permission = panel.findChild<QCheckBox *>("assistantAllowPlacementOverride");
+    auto *mode = panel.findChild<QComboBox *>("assistantMode");
+    auto *send = panel.findChild<QPushButton *>("assistantSend");
+    auto *composer = panel.findChild<QPlainTextEdit *>("assistantComposer");
+    auto *apply = panel.findChild<QPushButton *>("assistantApply");
+    check(permission && permission->isVisible() && !permission->isChecked(),
+          "Compact placement permission is visible and off by default");
+    const auto *accessible = QAccessible::queryAccessibleInterface(permission);
+    check(accessible && accessible->role() == QAccessible::CheckBox &&
+              accessible->text(QAccessible::Description).contains("select Apply"),
+          "Placement permission exposes its role and approval requirement");
+    mode->setCurrentIndex(1);
+    mode->setFocus();
+    QTest::keyClick(mode, Qt::Key_Tab);
+    check(permission->hasFocus(), "Placement permission follows task mode in keyboard order");
+    QTest::keyClick(permission, Qt::Key_Space);
+    QTest::keyClick(permission, Qt::Key_Tab);
+    check(permission->isChecked() && send->hasFocus(),
+          "The keyboard can grant placement access and reach Send");
+    QSettings prior("SketchyUp", "SketchyUp");
+    prior.setValue("assistant/consentOpenAI", true);
+    prior.remove("assistant/consentOpenAICompactV1");
+    composer->setPlainText("Count this model and change the width for this placement.");
+    QTest::keyClick(send, Qt::Key_Space);
+    auto *consent = window.findChild<QDialog *>("assistantConsent");
+    auto *quantities = consent ? consent->findChild<QLabel *>("assistantQuantitiesDisclosure")
+                               : nullptr;
+    auto *disclosure = consent ? consent->findChild<QLabel *>("assistantPlacementDisclosure")
+                               : nullptr;
+    check(consent && quantities && disclosure &&
+              disclosure->text().contains("Select Apply to publish") && network.calls == 0,
+          "Consent discloses quantities and manual approval before any provider request");
+    consent->reject();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(!permission->isChecked() && send->isEnabled() && network.calls == 0 &&
+              !panel.proposalService().embeddedReview(),
+          "Canceling consent clears the grant and releases the embedded reservation");
+
+    network.respond = [&, draft = QJsonValue{}](QJsonObject request, int turn) mutable {
+        const auto output = [&](const QString &name, const QJsonObject &args) {
+            return Response{200, 1, json(completed(QJsonArray{call(request, name, args, turn)}))};
+        };
+        QJsonObject args{{"apiVersion", 1}, {"documentId", documentId}};
+        if (turn == 0)
+            return output("assistant.load_tool_groups",
+                          {{"groups", QJsonArray{"quantities", "parameters"}}});
+        const auto last = request["input"].toArray().last().toObject();
+        const auto receipt = QJsonDocument::fromJson(last["output"].toString().toUtf8()).object();
+        check(receipt["isError"] == false, "Compact native tool call succeeded");
+        const auto data = receipt["data"].toObject();
+        if (turn == 1) {
+            args["expectedRevision"] = revision;
+            args["query"] = "report.run";
+            args["request"] = QJsonObject{{"metrics", "all"}, {"groupBy", "kind"}};
+            return output("report.run", args);
+        }
+        if (turn == 2) {
+            check(!data["data"].toObject()["counts"].toArray().isEmpty(),
+                  "Native provider receives read-only quantities after loading the group");
+            args["expectedRevision"] = revision;
+            args["query"] = "component_parameters.values";
+            args["body"] = QString::number(placement.instance);
+            return output("component_parameters.values", args);
+        }
+        if (turn == 3) {
+            const auto values = data["data"].toObject()["values"].toArray();
+            check(values.size() == 1 && values.at(0).toObject()["name"] == "width",
+                  "The placement grant allows reading the width");
+            args["operation"] = "transaction.begin";
+            args["expectedRevision"] = revision;
+            return output("transaction.begin", args);
+        }
+        if (turn == 4) {
+            draft = data["transactionId"];
+            args["transactionId"] = draft;
+            args["operation"] = "transaction.apply";
+            args["expectedVersion"] = 0;
+            args["operationId"] = "placement";
+            args["commands"] = QJsonArray{QJsonObject{
+                {"command", "component_parameter.override"},
+                {"body", QString::number(placement.instance)},
+                {"values", QJsonObject{{"width", 1.2}}}}};
+            return output("transaction.apply", args);
+        }
+        check(turn == 5, "Provider stops when the placement proposal is ready for review");
+        args["operation"] = "transaction.preview";
+        args["transactionId"] = draft;
+        args["expectedVersion"] = 1;
+        return output("transaction.preview", args);
+    };
+    const auto checkPreview = [&] {
+        wait([&] { return apply->isVisible() && apply->isEnabled(); });
+        QCoreApplication::processEvents();
+        const auto review = panel.proposalService().embeddedReview();
+        const auto sealed = panel.result()["preview"].toObject();
+        check(panel.result()["phase"] == "preview-ready" &&
+                  panel.result()["toolSurfaceVersion"] == "compact-v1" && review &&
+                  review->pair.requestId == sealed["requestId"].toString() &&
+                  review->pair.payloadHash == sealed["payloadHash"].toString() &&
+                  !panel.findChild<QWidget *>("assistantExternalReview")->isVisible() &&
+                  panel.findChild<QLabel *>("assistantChangeSummary")->text().contains("width =") &&
+                  doc.instances().at(placement.instance)->overrides.empty() &&
+                  doc.history().total == history && network.calls == 6,
+              "Direct mode keeps the exact placement proposal private pending manual Apply");
+    };
+    permission->setChecked(true);
+    send->click();
+    consent = window.findChild<QDialog *>("assistantConsent");
+    check(consent && network.calls == 0, "Canceling consent did not grant remote access");
+    consent->findChild<QPushButton *>("assistantConsentAllow")->click();
+    checkPreview();
+    panel.findChild<QPushButton *>("assistantDiscard")->click();
+    wait([&] { return panel.result()["phase"] == "canceled" && send->isEnabled(); });
+    check(!panel.proposalService().embeddedReview() && !permission->isChecked() &&
+              doc.instances().at(placement.instance)->overrides.empty() &&
+              doc.history().total == history,
+          "Discard retires the placement proposal and clears the one-task grant");
+
+    network.calls = 0;
+    permission->setChecked(true);
+    send->click();
+    checkPreview();
+    window.viewport()->setSelection(placement.instance);
+    window.viewport()->lockSelection();
+    panel.refresh();
+    wait([&] { return panel.result()["phase"] == "canceled" && send->isEnabled(); });
+    check(!panel.proposalService().embeddedReview() && !window.viewport()->hasAssistantPreview() &&
+              doc.instances().at(placement.instance)->overrides.empty() &&
+              doc.history().total == history,
+          "Locking the reviewed placement retires the preview and restores the composer");
+    window.viewport()->unlockContexts();
+
+    network.calls = 0;
+    permission->setChecked(true);
+    send->click();
+    checkPreview();
+    nativeFocus(window);
+    apply->setFocus();
+    QTest::keyClick(apply, Qt::Key_Space);
+    wait([&] { return panel.result()["applied"] == true; });
+    check(doc.history().total == history + 1 &&
+              doc.instances().at(placement.instance)->overrides.contains("width") &&
+              !permission->isChecked() && !panel.proposalService().embeddedReview(),
+          "Keyboard Apply publishes one placement override and clears the proposal");
+
+    network.calls = 0;
+    network.respond = [](QJsonObject request, int turn) {
+        if (turn == 0)
+            return Response{200, 1, json(completed(QJsonArray{
+                call(request, "assistant.search_tools", {{"text", "parameters"}}, turn)}))};
+        const auto last = request["input"].toArray().last().toObject();
+        const auto receipt = QJsonDocument::fromJson(last["output"].toString().toUtf8()).object();
+        const auto groups = receipt["data"].toObject()["groups"].toArray();
+        check(receipt["isError"] == false && groups.contains("quantities") &&
+                  !groups.contains("parameters"),
+              "The following task retains quantities and drops the one-task placement grant");
+        return Response{};
+    };
+    panel.submit("Which groups can I use?");
+    wait([&] { return panel.result()["phase"] == "completed"; });
+}
 int main(int argc, char **argv) {
     if (argc > 1 && QString::fromLocal8Bit(argv[1]) == "--fake-secret") {
         QCoreApplication app(argc, argv);
@@ -287,6 +479,8 @@ int main(int argc, char **argv) {
         services.outcomeRoot = files.path() + "/outcomes";
         services.credentialExecutable = helper;
         services.network = &network;
+        const auto compactServices = services;
+        services.toolMode = AssistantTask::ToolMode::LegacyV6;
         Window window(nullptr, services);
         window.resize(1200, 850);
         window.show();
@@ -672,8 +866,9 @@ int main(int argc, char **argv) {
                    ->toPlainText()
                    .contains("sk-fixture-only"),
               "No credential in raw activity");
+        compactPermissions(compactServices);
         std::cout << "Native assistant setup, consent, preview/direct undo, clarification, "
-                     "staleness, layouts and reconciliation passed\n";
+                     "staleness, layouts, reconciliation and compact permissions passed\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

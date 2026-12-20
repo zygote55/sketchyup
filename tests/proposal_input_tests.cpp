@@ -56,7 +56,7 @@ void embeddedReservation(const QString &outcomes) {
     preferences.setValue("assistant/provider", "OpenAI");
     preferences.setValue("assistant/openaiModel", "test-model");
     preferences.setValue("assistant/openaiAuth", "api");
-    preferences.setValue("assistant/consentOpenAI", false);
+    preferences.setValue("assistant/consentOpenAICompactV1", false);
     AssistantPanel::HostServices services;
     services.outcomeRoot = outcomes;
     Window window(nullptr, services);

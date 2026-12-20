@@ -17,12 +17,15 @@ class TransactionDispatcher {
     TransactionDispatcher(TransactionCoordinator &actor, Limits limits,
                           StagingSession::Now now = StagingSession::Clock::now);
     QJsonObject execute(const QJsonObject &request,
-                        InspectionSurface surface = InspectionSurface::Shared);
+                        InspectionSurface surface = InspectionSurface::Shared,
+                        InstanceEditPolicy instanceEdits =
+                            InstanceEditPolicy::AllowImplicitPromotion);
     void clear();
     void releaseCompact(const QString &requestId);
 
   private:
     friend class AutomationSession;
+    friend class NativeAssistantSession;
     friend class NativeProposalService;
     struct Applied {
         QString hash;
@@ -35,6 +38,7 @@ class TransactionDispatcher {
         StagingSession::Clock::time_point expires;
         QJsonArray commands;
         bool compact{};
+        InstanceEditPolicy instanceEdits{InstanceEditPolicy::AllowImplicitPromotion};
         QJsonObject history, sealed;
         std::map<QString, Applied> applied;
         std::unique_ptr<StagingSession> stage;
@@ -54,7 +58,10 @@ class TransactionDispatcher {
     int remainingSeconds(const Draft &draft) const;
     QJsonObject describe(const QString &id, const Draft &draft) const;
     QJsonObject dispatch(const QJsonObject &request, InspectionSurface surface,
-                         CompactPreparation *compact);
-    QJsonObject run(const QJsonObject &request, InspectionSurface surface, CompactPreparation *compact);
+                         CompactPreparation *compact,
+                         InstanceEditPolicy instanceEdits =
+                             InstanceEditPolicy::AllowImplicitPromotion);
+    QJsonObject run(const QJsonObject &request, InspectionSurface surface,
+                    CompactPreparation *compact, InstanceEditPolicy instanceEdits);
 };
 } // namespace sketchy

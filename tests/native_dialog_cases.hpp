@@ -346,7 +346,7 @@ inline void hideAssistant(Context &context) {
     fresh(context);
     QSettings settings("SketchyUp", "SketchyUp");
     for (const auto *key :
-         {"assistant/provider", "assistant/openaiModel", "assistant/consentOpenAI"})
+         {"assistant/provider", "assistant/openaiModel", "assistant/consentOpenAICompactV1"})
         settings.remove(key);
     auto *tabs = context.window.findChild<QTabWidget *>("assistantSideTabs");
     if (tabs && tabs->indexOf(context.window.assistantPanel()) >= 0)

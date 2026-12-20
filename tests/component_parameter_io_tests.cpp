@@ -1242,7 +1242,8 @@ int main(int argc, char **argv) {
             for (const auto &value :
                  QJsonDocument::fromJson(out).object()["readDocumentVersions"].toArray())
                 reads = std::max(reads, value.toInt());
-            check(reads >= 26 && reads <= 35, "The prior release reads schema 26 to 35");
+            check(reads >= 26 && reads <= nativeDocumentVersion,
+                  "The prior reader must support schema 26 and not exceed the current schema");
             const auto fixturePath = files.filePath("prior-v28.sketchyup");
             const auto fixtureBytes = read(fixtures.filePath("component-parameters-v28.sketchyup"));
             write(fixturePath, fixtureBytes);

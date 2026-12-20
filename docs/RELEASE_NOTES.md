@@ -1,5 +1,22 @@
 # SketchyUp release notes
 
+## 1.16.0 development build
+
+Open **View → Assistant** and ask for counts, areas or solid volumes. The
+assistant can check the current model and its private proposal. To try a
+parameter change, enable **Preview one placement override** before sending.
+For example, ask for three shelves in the eastern cabinet and check that
+the western cabinet keeps its original count. Review the named target and
+new values before choosing **Apply**. The option resets after each request.
+
+Upgrading from 1.15 prompts for OpenAI consent again. Review the disclosure
+before sharing model data. This version keeps the 1.15 native file format
+through schema 37. Keep a native backup and the 1.15 installer for rollback.
+
+The [assistant tests](verification/R136-embedded-assistant.md) and
+[external client benchmark](../tests/agent_evaluation_v1/LIVE.md) evaluate
+different workflows. Live results and release qualification remain pending.
+
 ## 1.15.0
 
 [SketchyUp 1.15.0](https://github.com/zygote55/sketchyup/releases/tag/v1.15.0) shipped on 20 December 2026.

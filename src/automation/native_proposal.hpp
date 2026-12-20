@@ -89,9 +89,11 @@ class NativeProposalService {
     void reserveEmbedded();
     void releaseEmbedded();
     AssistantBackend embeddedBackend();
+    AssistantBackend embeddedBackend(const AssistantTask::Options &options);
     std::optional<Review> embeddedReview() const;
 
   private:
+    AssistantBackend makeEmbeddedBackend(const AssistantTask::Options *options);
     struct State;
     std::unique_ptr<State> state_;
 };

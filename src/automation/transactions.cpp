@@ -212,11 +212,13 @@ QJsonObject AutomationSession::applyCompact(const QJsonObject &request, const Co
     return transactions_->dispatch(request, InspectionSurface::External, &compact);
 }
 QJsonObject TransactionDispatcher::execute(const QJsonObject &request,
-                                           InspectionSurface surface) {
-    return dispatch(request, surface, nullptr);
+                                           InspectionSurface surface,
+                                           InstanceEditPolicy instanceEdits) {
+    return dispatch(request, surface, nullptr, instanceEdits);
 }
 QJsonObject TransactionDispatcher::dispatch(const QJsonObject &request,
-                                            InspectionSurface surface, CompactPreparation *compact) {
+                                            InspectionSurface surface, CompactPreparation *compact,
+                                            InstanceEditPolicy instanceEdits) {
     // Validate owner before touching dispatcher state, even for malformed requests.
     (void)actor_.document();
     if (active_)
@@ -262,7 +264,7 @@ QJsonObject TransactionDispatcher::dispatch(const QJsonObject &request,
     try {
         if (!actor_.uncertain())
             prune(request["transactionId"].toString());
-        result = run(request, surface, compact);
+        result = run(request, surface, compact, instanceEdits);
     } catch (const OutcomeStoreError &error) {
         throw InspectionError(error.code(), error.what());
     } catch (const InspectionError &) {
@@ -280,7 +282,8 @@ QJsonObject TransactionDispatcher::dispatch(const QJsonObject &request,
     return result;
 }
 QJsonObject TransactionDispatcher::run(const QJsonObject &request, InspectionSurface surface,
-                                       CompactPreparation *compact) {
+                                       CompactPreparation *compact,
+                                       InstanceEditPolicy instanceEdits) {
     const auto operation = request["operation"].toString();
     const auto &doc = actor_.document();
     if (operation == "transaction.begin") {
@@ -340,6 +343,8 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request, InspectionSur
         return result;
     }
     if (operation == "transaction.apply") {
+        if (draft.version && draft.instanceEdits != instanceEdits)
+            fail("INVALID_REQUEST", "Cannot change the instance edit policy of a draft");
         const auto operationId = request["operationId"].toString();
         const auto hash = digest({{"expectedVersion", request["expectedVersion"]},
                                   {"commands", compact ? QJsonValue(compact->batch.steps)
@@ -390,7 +395,7 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request, InspectionSur
             std::chrono::duration_cast<std::chrono::milliseconds>(draft.expires - now_()).count();
         const auto ttl =
             std::clamp<int64_t>((milliseconds + 999) / 1000, 1, limits_.maximumTtlSeconds);
-        auto reply = candidate->prepare(doc, batch, int(ttl), surface, compact);
+        auto reply = candidate->prepare(doc, batch, int(ttl), surface, compact, instanceEdits);
         if (compact) {
             commands = compact->resolved;
             for (qsizetype i = 0; i < draft.commands.size(); ++i)
@@ -399,6 +404,7 @@ QJsonObject TransactionDispatcher::run(const QJsonObject &request, InspectionSur
         }
         Draft next;
         next.compact = compact != nullptr;
+        next.instanceEdits = instanceEdits;
         next.base = draft.base;
         next.revision = draft.revision;
         next.version = draft.version + 1;

@@ -62,6 +62,17 @@ availability from a model's description. Legacy local `--script`/`--query` modes
 are useful for trusted batch work; they do not supply the full durable transaction
 retry protocol.
 
+## Embedded assistant in 1.16
+
+The [desktop assistant](USER_GUIDE.md#use-the-assistant) has its own task
+grant. Use `assistant.search_tools` to find available groups and send
+`assistant.load_tool_groups` alone to replace the active set. Ask for
+`quantities` to read ordinary model totals. The `parameters` group requires
+the user to enable one placement override for that request. Inspect the
+placement, propose the change and measure both the target and a sibling
+before review. Only the user can apply an override. External MCP clients
+continue to use the profile selected at launch.
+
 ## Connect, edit and reopen over stdio
 
 Launch `sketchyup-cli --mcp --input MODEL --output COPY --outcomes DIRECTORY`

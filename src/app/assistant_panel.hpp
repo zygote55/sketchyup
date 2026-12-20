@@ -13,6 +13,7 @@ class AssistantPanel : public QWidget {
         QNetworkAccessManager *network{};
         TransactionCoordinator::Options transactions{nativeAssistantTransactionOptions()};
         std::function<bool()> busy;
+        AssistantTask::ToolMode toolMode{AssistantTask::ToolMode::CompactV1};
     };
     AssistantPanel(Document &document, Viewport &viewport, HostServices services,
                    QWidget *parent = nullptr);
