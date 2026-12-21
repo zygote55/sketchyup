@@ -40,7 +40,7 @@ Start with the [user guide](USER_GUIDE.md). The rest of this folder is grouped b
 | --- | --- |
 | [Roadmap](PR_ROADMAP.md) | Every roadmap entry (R001 onward), its status and its pull requests. |
 | Milestone acceptance | The procedures for [M5](M5_ACCEPTANCE.md), [M6](M6_ACCEPTANCE.md), [M7](M7_ACCEPTANCE.md), [M8](M8_ACCEPTANCE.md), [M9](M9_ACCEPTANCE.md) and [M10](M10_ACCEPTANCE.md) (each release since 1.1.0), and the [M9 hardware session](M9_HARDWARE_SESSION.md). |
-| [`verification/`](verification/) | Evidence for each roadmap entry (`R…`), CI investigations (`CI-…`), milestone gates (`M0.md` to `M9.md`) and release records (`G-1.4.0.md` onward, latest [G-1.16.0](verification/G-1.16.0.md)). |
+| [`verification/`](verification/) | Evidence for each roadmap entry (`R…`), CI investigations (`CI-…`), milestone gates (`M0.md` to `M9.md`) and release records (`G-1.4.0.md` onward, latest [G-1.16.1](verification/G-1.16.1.md)). |
 | [STEP-SOURCE.txt](STEP-SOURCE.txt) | Where the source of the STEP libraries is, as their licenses require. |
 
 ## Images

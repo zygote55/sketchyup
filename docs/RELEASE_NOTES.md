@@ -1,5 +1,39 @@
 # SketchyUp release notes
 
+## 1.16.1
+
+[SketchyUp 1.16.1](https://github.com/zygote55/sketchyup/releases/tag/v1.16.1) shipped on 21 December 2026.
+The [release record](verification/G-1.16.1.md) includes all seven download checksums.
+
+### Connect Cursor CLI to a file
+
+Generate a configuration with `sketchyup-mcp-config.py --client cursor`.
+The generator selects `--mcp-adapter 2025-11-25`. Use the same option with
+`sketchyup-mcp-doctor.py` to [check the connection](MCP_CONNECTION.md).
+The default protocol stays at `2026-07-28`. The adapter changes the handshake
+only. Save, export, image access and edits still need explicit grants.
+
+### Editing and rendering
+
+- Creating a component avoids copying the undo stack into a temporary draft.
+  Very large definition sets can still be slow.
+- Older Blender snapshots skip automatic credits when the whole model is
+  outside the camera. A visible object can still trigger a credit for another,
+  hidden object if the file records attribution only for the scene.
+- The Blender sandbox now allows positional reads during startup. File
+  access and network restrictions remain in place.
+
+### Upgrade and rollback
+
+Back up models and preferences. Install `sketchyup-1.16.1-1` on Arch x86-64.
+If you use IFC or STEP, upgrade `sketchyup-ifc-1.16.1-1` at the same time.
+To roll back, reinstall the matching 1.16.0-1 packages and remove the
+adapter option from client configurations.
+
+Native schemas 1–37 and automation API v1 remain unchanged. The
+[embedded assistant evaluation](verification/R086q-rc1161-remote-evaluation.md)
+passed all 24 trials using corpus v7.
+
 ## 1.16.0
 
 [SketchyUp 1.16.0](https://github.com/zygote55/sketchyup/releases/tag/v1.16.0) shipped on 21 December 2026.

@@ -1,0 +1,19 @@
+{
+  "sourceCommit": "9e938c92b99e0b212bfceb27a954200000f58e94",
+  "reviewer": "OpenAI Codex (gpt-6.3-astra, automated response, receipt and final-model review)",
+  "ownerAuthorized": true,
+  "binarySha256": "1e7c328fc7d78e3d117ceb68deafd4c9b9f27ecc807e26a0b9993ef57f65b893",
+  "startUtc": "2026-12-21T19:07:22.644Z",
+  "endUtc": "2026-12-21T19:17:54.783Z",
+  "qtVersion": "6.12.1",
+  "scorerExitCode": 0,
+  "scorerSha256": "eacc0816ae1df81ea84ce965165088e28cf3d822235a84a2cb233e99891292cc",
+  "manifestSha256": "61c91c3351a808d09eb62244725954b6e07bb2fe25305e7ab50a68aa53fc9379",
+  "scoreSha256": "4d504a81397d4657011828950162cd260ae30876d23cda35141f26d44e3bae0f",
+  "reviewBundleSha256": "a85385d1191156f6bd44c2b815c1f4fb79c93aa9db2fbd486bd2f420eba08f4d",
+  "retries": 0,
+  "liveEvaluation": true,
+  "scored": true,
+  "corpusPassed": true,
+  "reviewSummary": "All 127 live exchanges returned HTTP 200 and completed on gpt-6-astra. Three controls failed closed. All 12 commits matched their sealed previews. Each edit produced identical final models across rounds. Two initial resize inspections encountered context mismatches and recovered within the original trials. Measurements, metadata handling and unsupported answers matched receipts. No wrong target, false completion, hidden partial commit or unknown outcome."
+}

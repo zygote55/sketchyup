@@ -535,3 +535,13 @@ qualification. Apply the common release gates above. In particular,
 3. Require full CI on the release commit, package installation and upgrade
    from 1.15.0, native reader compatibility through schema 37, rollback,
    migration, defect triage and a release record before publication.
+
+## The 1.16.1 release
+
+[SketchyUp 1.16.1](verification/G-1.16.1.md) shipped on 21 December 2026.
+The patch adds the [R153 file adapter](PR_ROADMAP.md#r153) and maintenance
+fixes. Full CI ran on the frozen merge commit. Both Arch environments
+passed fresh installation, upgrade from 1.16.0, rollback and removal.
+The owner authorized a [fresh v7 evaluation](verification/R086q-rc1161-remote-evaluation.md)
+of the embedded assistant. All 21 live trials and three offline controls
+passed. The owner excluded the separate [R156 live comparison](PR_ROADMAP.md#r156).

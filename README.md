@@ -47,7 +47,7 @@
 SketchyUp is packaged for Arch Linux on x86_64. Download the package and its checksums from the [latest release](https://github.com/zygote55/sketchyup/releases/latest), check them, and install:
 
 ```sh
-v=1.16.0
+v=1.16.1
 gh release download "v$v" -R zygote55/sketchyup -p "sketchyup-$v-1-x86_64.pkg.tar.zst" -p SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 sudo pacman -U "sketchyup-$v-1-x86_64.pkg.tar.zst"
@@ -81,9 +81,11 @@ This needs CMake 3.25+, Ninja, a C++20 compiler, Qt 6.8+ (base and Wayland), Ope
 
 ## Status
 
-**[SketchyUp 1.16.0](https://github.com/zygote55/sketchyup/releases/tag/v1.16.0) is the current release.** Ask the [desktop assistant](docs/USER_GUIDE.md#use-the-assistant) to check quantities or preview a parameter change on one cabinet. Review the result before applying it. For connected walls and linked dimensions, try the [two-room walkthrough](docs/WALL_PLAN.md).
+**[SketchyUp 1.16.1](https://github.com/zygote55/sketchyup/releases/tag/v1.16.1) is the current release.** To connect Cursor CLI to a model file, follow the [MCP setup guide](docs/MCP_CONNECTION.md).
 
-Keep a native backup before upgrading. See the [support matrix](docs/SUPPORT_MATRIX.md), [roadmap](docs/PR_ROADMAP.md) and [release record](docs/verification/G-1.16.0.md).
+Ask the [desktop assistant](docs/USER_GUIDE.md#use-the-assistant) to check quantities or preview a parameter change on one cabinet. Review the result before applying it. For connected walls and linked dimensions, try the [two-room walkthrough](docs/WALL_PLAN.md).
+
+Keep a native backup before upgrading. See the [support matrix](docs/SUPPORT_MATRIX.md), [roadmap](docs/PR_ROADMAP.md) and [release record](docs/verification/G-1.16.1.md).
 
 ## License
 

@@ -1,8 +1,9 @@
 # SketchyUp user guide
 
+To work on a file with Cursor CLI, use the [MCP connection guide](MCP_CONNECTION.md).
 See [Local desktop access](MCP_DESKTOP.md) to grant or revoke inspection for a single open window.
 
-This guide describes SketchyUp 1.16.0. Check the [support matrix](SUPPORT_MATRIX.md)
+This guide describes SketchyUp 1.16.1. Check the [support matrix](SUPPORT_MATRIX.md)
 before choosing an exchange format or relying on a platform configuration, and the
 [release notes](RELEASE_NOTES.md) for upgrade notes and known limitations.
 
@@ -451,7 +452,7 @@ need to be re-created.
 
 Open **View → Assistant** or press **Ctrl+J**. Preferences offers the implemented
 OpenAI connections and an experimental numeric-loopback Ollama adapter. The
-supported provider for 1.16.0 is OpenAI. Choose **Continue with
+supported provider for 1.16.1 is OpenAI. Choose **Continue with
 ChatGPT** to sign in with a ChatGPT plan (the subscription that includes Codex;
 SketchyUp does not use the Codex tool or its credentials). The local adapter is
 experimental and is not a 1.0 requirement ([provider scope](decisions/0160-provider-scope-for-1-0.md)).

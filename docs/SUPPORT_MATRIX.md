@@ -1,8 +1,24 @@
 # SketchyUp support matrix
 
+## 1.16.1
+
+[SketchyUp 1.16.1](verification/G-1.16.1.md) is the supported release.
+The Arch x86-64 packages are `sketchyup-1.16.1-1` and the optional
+`sketchyup-ifc-1.16.1-1`. Platform requirements, model limits, native
+schemas 1–37 and desktop assistant permissions carry forward from 1.16.0.
+
+- The [file adapter](MCP_CONNECTION.md#tested-hosts-and-clients) supports the
+  `2025-11-25` handshake. Cursor CLI `2026.12.15-99da7c2` on Linux listed
+  tools in Inspect, Automate and full sessions. This check covers discovery
+  only. Cursor desktop and comparative live performance remain untested.
+- The [v7 evaluation](verification/R086q-rc1161-remote-evaluation.md) covers
+  the embedded assistant with ChatGPT and `gpt-6-astra`.
+- The [release notes](RELEASE_NOTES.md#1161) describe the remaining limits
+  for older Blender snapshots and large component libraries.
+
 ## 1.16.0
 
-[SketchyUp 1.16.0](verification/G-1.16.0.md) is the supported release.
+[SketchyUp 1.16.0](verification/G-1.16.0.md) introduced the assistant features below.
 The Arch x86-64 packages are `sketchyup-1.16.0-1` and the optional
 `sketchyup-ifc-1.16.0-1`. The platform requirements, model limits and native
 schemas 1–37 carry forward from 1.15.0.

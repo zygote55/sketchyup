@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.16.1 — Unreleased
+## 1.16.1 — 2026-12-21
+
+Tag `v1.16.1` · [GitHub release](https://github.com/zygote55/sketchyup/releases/tag/v1.16.1) · [Release record](docs/verification/G-1.16.1.md)
 
 - Cursor CLI can connect to the file-backed MCP server. The Cursor config
   generator selects the new `2025-11-25` adapter. The default protocol and
