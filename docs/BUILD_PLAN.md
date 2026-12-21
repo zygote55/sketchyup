@@ -1,6 +1,6 @@
 # SketchyUp native Linux build plan
 
-The 1.16 development build integrates [R135](PR_ROADMAP.md#r135) and
+[SketchyUp 1.16.0](verification/G-1.16.0.md) shipped [R135](PR_ROADMAP.md#r135) and
 [R136](PR_ROADMAP.md#r136) with the shared desktop proposal host. The
 [external benchmark](../tests/agent_evaluation_v1/LIVE.md) measures a
 separate client workflow. See the [release gates](M10_ACCEPTANCE.md#1160-candidate).
@@ -10,7 +10,7 @@ The [1.15.0 release record](verification/G-1.15.0.md) lists the work shipped fro
 [roadmap entries R120–R160](PR_ROADMAP.md#post-190-roadmap). The version numbers
 in the original plan identify development milestones.
 
-Status: M0–M9 gates are accepted; M9 is accepted at the 1.0.0 release candidate ([record](verification/M9.md)), and 1.0.0 is released. The first M10 release, F01 as 1.1.0, is released ([record](verification/F01-1.1.0.md)); the 1.1.1 patch release, which fixes D-036, is released ([record](verification/F01a-1.1.1-patch.md)); the second M10 release, F02 as 1.2.0, is released ([record](verification/F02-1.2.0.md)); the third M10 release, F03 as 1.3.0, is released ([record](verification/F03-1.3.0.md)), and so is the 1.4.0 group as SketchyUp 1.4.0 ([record](verification/G-1.4.0.md)), and so is 1.5.0 as SketchyUp 1.5.0 ([record](verification/G-1.5.0.md)), and so is 1.6.0 as SketchyUp 1.6.0 ([record](verification/G-1.6.0.md)), and so is 1.6.1 as SketchyUp 1.6.1 ([record](verification/G-1.6.1.md)), and so is 1.7.0 as SketchyUp 1.7.0 ([record](verification/G-1.7.0.md)), and so is 1.8.0 as SketchyUp 1.8.0 ([record](verification/G-1.8.0.md)), and so is 1.9.0 as SketchyUp 1.9.0 ([record](verification/G-1.9.0.md)). SketchyUp 1.15.0 shipped on 2026-12-20. See [the roadmap](PR_ROADMAP.md) for remaining work.
+Status: M0–M9 gates are accepted; M9 is accepted at the 1.0.0 release candidate ([record](verification/M9.md)), and 1.0.0 is released. The first M10 release, F01 as 1.1.0, is released ([record](verification/F01-1.1.0.md)); the 1.1.1 patch release, which fixes D-036, is released ([record](verification/F01a-1.1.1-patch.md)); the second M10 release, F02 as 1.2.0, is released ([record](verification/F02-1.2.0.md)); the third M10 release, F03 as 1.3.0, is released ([record](verification/F03-1.3.0.md)), and so is the 1.4.0 group as SketchyUp 1.4.0 ([record](verification/G-1.4.0.md)), and so is 1.5.0 as SketchyUp 1.5.0 ([record](verification/G-1.5.0.md)), and so is 1.6.0 as SketchyUp 1.6.0 ([record](verification/G-1.6.0.md)), and so is 1.6.1 as SketchyUp 1.6.1 ([record](verification/G-1.6.1.md)), and so is 1.7.0 as SketchyUp 1.7.0 ([record](verification/G-1.7.0.md)), and so is 1.8.0 as SketchyUp 1.8.0 ([record](verification/G-1.8.0.md)), and so is 1.9.0 as SketchyUp 1.9.0 ([record](verification/G-1.9.0.md)). SketchyUp 1.15.0 shipped on 2026-12-20 and 1.16.0 on 2026-12-21. See [the roadmap](PR_ROADMAP.md) for remaining work.
 
 This document defines intended behavior and acceptance gates. It does not claim
 that the native application, proposed commands, packages, or integrations exist.

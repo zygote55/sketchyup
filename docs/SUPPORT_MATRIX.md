@@ -1,13 +1,21 @@
 # SketchyUp support matrix
 
-## 1.16.0 development scope
+## 1.16.0
+
+[SketchyUp 1.16.0](verification/G-1.16.0.md) is the supported release.
+The Arch x86-64 packages are `sketchyup-1.16.0-1` and the optional
+`sketchyup-ifc-1.16.0-1`. The platform requirements, model limits and native
+schemas 1–37 carry forward from 1.15.0.
 
 The [desktop assistant](USER_GUIDE.md#use-the-assistant) can request
 read-only quantities and, with a one-request grant, preview one placement
 override. Schedule changes, architecture reports, drawing sheets, catalog
 access and promotion of parameter defaults stay outside this grant.
-The supported release is still 1.15.0. The development build retains
-schemas 1–37 and the same model limits. See the [evaluation boundary](verification/R136-embedded-assistant.md).
+
+The [v7 provider evaluation](verification/R086p-rc1160-remote-evaluation.md)
+passed with the ChatGPT plan profile and `gpt-6-astra`. It covers the
+embedded assistant only. See the [evaluation boundary](verification/R136-embedded-assistant.md)
+for offline checks and the separate MCP benchmark.
 
 ## 1.15.0
 

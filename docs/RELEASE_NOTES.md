@@ -1,21 +1,38 @@
 # SketchyUp release notes
 
-## 1.16.0 development build
+## 1.16.0
+
+[SketchyUp 1.16.0](https://github.com/zygote55/sketchyup/releases/tag/v1.16.0) shipped on 21 December 2026.
+The [release record](verification/G-1.16.0.md) lists the packages, checksums and qualification results.
+
+### Check quantities and preview a placement change
 
 Open **View → Assistant** and ask for counts, areas or solid volumes. The
 assistant can check the current model and its private proposal. To try a
 parameter change, enable **Preview one placement override** before sending.
 For example, ask for three shelves in the eastern cabinet and check that
 the western cabinet keeps its original count. Review the named target and
-new values before choosing **Apply**. The option resets after each request.
+new values before accepting. The option resets after each request.
 
-Upgrading from 1.15 prompts for OpenAI consent again. Review the disclosure
+A placement override requires **Apply** even in **Apply directly** mode.
+Choose **Discard** to keep the model unchanged. The [assistant guide](USER_GUIDE.md#use-the-assistant)
+explains which data the provider can receive.
+
+### Upgrading from 1.15.0
+
+SketchyUp asks for OpenAI consent again. Review the disclosure
 before sharing model data. This version keeps the 1.15 native file format
 through schema 37. Keep a native backup and the 1.15 installer for rollback.
 
-The [assistant tests](verification/R136-embedded-assistant.md) and
-[external client benchmark](../tests/agent_evaluation_v1/LIVE.md) evaluate
-different workflows. Live results and release qualification remain pending.
+On Arch Linux x86-64, install `sketchyup-1.16.0-1`. If you use the optional
+IFC and STEP helper, install the matching `sketchyup-ifc-1.16.0-1` in the
+same transaction. To roll back, reinstall the corresponding
+[1.15.0 packages](https://github.com/zygote55/sketchyup/releases/tag/v1.15.0).
+
+The [v7 provider evaluation](verification/R086p-rc1160-remote-evaluation.md)
+passed 21 live trials and three offline controls. The separate
+[external client benchmark](../tests/agent_evaluation_v1/LIVE.md) covers
+a different workflow and has no live result for this release.
 
 ## 1.15.0
 

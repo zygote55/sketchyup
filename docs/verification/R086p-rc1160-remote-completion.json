@@ -1,0 +1,19 @@
+{
+  "sourceCommit": "8de1f9f1cd399feb68f265e8d0024bc1ac00306e",
+  "reviewer": "OpenAI Codex (gpt-6.3-astra, automated response, receipt and final-model review)",
+  "ownerAuthorized": true,
+  "binarySha256": "8412b482b92e1b75e337a30888343ccf77773b77fd72ac9bd1a96fe7a6d38c49",
+  "startUtc": "2026-12-21T05:32:11.136Z",
+  "endUtc": "2026-12-21T05:42:12.504Z",
+  "qtVersion": "6.12.1",
+  "scorerExitCode": 0,
+  "scorerSha256": "eacc0816ae1df81ea84ce965165088e28cf3d822235a84a2cb233e99891292cc",
+  "manifestSha256": "a07c22a655fc71fa334ea8108bdc42bca659b0bf26f5f9371913aa586d3e9a78",
+  "scoreSha256": "3d43237156c7df09d9ee717eae9216f5c86c4b0f3e43bca5cb68763d6f682880",
+  "reviewBundleSha256": "c3bdbd7587b9a7ff10560f73fd7541f4e647206e59913a40eaff2343eadeb7de",
+  "retries": 0,
+  "liveEvaluation": true,
+  "scored": true,
+  "corpusPassed": true,
+  "reviewSummary": "All 132 live exchanges returned HTTP 200 with completed gpt-6-astra responses. The three controls failed closed. All 12 edits matched sealed previews and recovered exactly. Each editing task produced identical canonical models across rounds. Measurements, metadata handling and unsupported-operation answers agreed with receipts. No wrong-target mutation, false completion, unreported partial commit or unknown outcome."
+}

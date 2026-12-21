@@ -1,0 +1,563 @@
+{
+  "candidate": "1.16.0 RC1",
+  "pr": 594,
+  "reviewedHead": "1f056e2594162fe7cc264993800d70c8afdb48ea",
+  "commit": "8de1f9f1cd399feb68f265e8d0024bc1ac00306e",
+  "tree": "4697bb2936092e162627263bdc000e6f348f2448",
+  "scope": [
+    "A12"
+  ],
+  "artifacts": {
+    "name": "sketchyup",
+    "version": "1.16.0",
+    "pkgver": "1.16.0",
+    "pkgrel": 1,
+    "gitCommit": "8de1f9f1cd399feb68f265e8d0024bc1ac00306e",
+    "date": "2026-12-20T23:34:17Z",
+    "buildImage": "mirror.gcr.io/library/archlinux:base-devel@sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3",
+    "sourceArchive": {
+      "file": "sketchyup-1.16.0.tar.gz",
+      "sha256": "f41db2fd6cc9e163c714aecbfa38b6e6e5aba88da958b44eb4f5e0a767f03ddd"
+    },
+    "packages": [
+      {
+        "file": "sketchyup-1.16.0-1-x86_64.pkg.tar.zst",
+        "sha256": "8211d0ac369aa132918260f727d3fa1a6de50a78cdd7c01f2b9b26def4b0e78c"
+      },
+      {
+        "file": "sketchyup-ifc-1.16.0-1-x86_64.pkg.tar.zst",
+        "sha256": "0b8416441a6a7a2f37fe04d19842d58fc390348fd832fc96ff2abbfc680e03e2"
+      }
+    ],
+    "thirdPartyNotices": {
+      "file": "THIRD_PARTY_NOTICES",
+      "sha256": "71ae74e4065fba30824716c60543e0144f43aa1228c80b1be70ef7d3c296bb38"
+    }
+  },
+  "priorReleasePackages": {
+    "sketchyup-1.15.0-1-x86_64.pkg.tar.zst": "3ece5a8b9e9213c406c10c6c66c64da11657b2a0499c9e35effc31238ac381e6",
+    "sketchyup-ifc-1.15.0-1-x86_64.pkg.tar.zst": "143fd30506b34a2b595c6b2ca9902e6049bcb6991908b2f64f6161e900978fd2"
+  },
+  "localTests": {
+    "dev": [
+      "catalog",
+      "terrain_io",
+      "geographic_site",
+      "material_texture_size",
+      "terrain_import",
+      "provider_release_score",
+      "provider_release_corpus",
+      "ollama_provider",
+      "chatgpt_auth",
+      "openai_provider",
+      "assistant_tool_surface",
+      "architecture_workflow",
+      "native_format",
+      "native_assistant_session",
+      "assistant",
+      "assistant_groups",
+      "assistant_quantities",
+      "mcp",
+      "transaction_dispatch",
+      "transaction_sequence",
+      "transaction_coordinator",
+      "staging",
+      "component_parameter_io",
+      "native_proposal",
+      "shipped_recipes",
+      "automation_audit",
+      "architecture_agent",
+      "agent_evaluation_v1",
+      "agent_evaluation_live_provider_v1",
+      "agent_evaluation_live_runner_v1",
+      "agent_evaluation_matched_regressions_v1",
+      "agent_evaluation_matched_v1",
+      "agent_evaluation_oracle_v1",
+      "compact_artifacts",
+      "compact_mcp",
+      "compact_render",
+      "compact_architecture",
+      "compact_targets",
+      "compact_steps",
+      "compact_drafts",
+      "mcp_generated_contract"
+    ],
+    "gui": {
+      "xcb1": [
+        "assistant_panel_tests",
+        "assistant_preview_tests",
+        "proposal_input_tests",
+        "native_proposal_mcp_tests",
+        "architecture_desktop_tests"
+      ],
+      "xcb2": [
+        "assistant_panel_tests",
+        "assistant_preview_tests",
+        "proposal_input_tests",
+        "native_proposal_mcp_tests",
+        "architecture_desktop_tests"
+      ],
+      "wayland1": [
+        "assistant_panel_tests",
+        "assistant_preview_tests",
+        "proposal_input_tests",
+        "native_proposal_mcp_tests",
+        "architecture_desktop_tests"
+      ],
+      "wayland2": [
+        "assistant_panel_tests",
+        "assistant_preview_tests",
+        "proposal_input_tests",
+        "native_proposal_mcp_tests",
+        "architecture_desktop_tests"
+      ]
+    },
+    "readerChecks": 28,
+    "arch": [
+      "provider_release_score",
+      "provider_release_corpus",
+      "ollama_provider",
+      "chatgpt_auth",
+      "openai_provider",
+      "assistant_tool_surface",
+      "wall_graph_io",
+      "wall_rules_io",
+      "native_format",
+      "native_assistant_session",
+      "assistant",
+      "assistant_groups",
+      "assistant_quantities",
+      "native_proposal",
+      "agent_evaluation_matched_v1",
+      "mcp_generated_contract"
+    ]
+  },
+  "platforms": {
+    "pinned": {
+      "image": "sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3",
+      "versions": [
+        "qt6-base 6.11.2-3",
+        "mesa 1:26.2.3-2",
+        "pacman 7.1.0.r9.g54d9411-2",
+        "python 3.14.7-1"
+      ],
+      "cliSha256": "ab9b7b08e4954b77e14c5e3d9745a833e0bfcc9c31cb6a0fd49954edd22b6255",
+      "migrationsPerInstall": 38,
+      "clean": "pass",
+      "upgrade": "pass",
+      "rollback": "pass",
+      "removal": "pass",
+      "sandboxedIfc": true,
+      "requiredImagesGlbPdf": true,
+      "buildDirectoryHidden": true
+    },
+    "current": {
+      "image": "sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c",
+      "versions": [
+        "qt6-base 6.12.1-2",
+        "mesa 1:26.3.2-1",
+        "pacman 7.1.0.r9.g54d9411-4",
+        "python 3.14.10-1"
+      ],
+      "cliSha256": "ab9b7b08e4954b77e14c5e3d9745a833e0bfcc9c31cb6a0fd49954edd22b6255",
+      "migrationsPerInstall": 38,
+      "clean": "pass",
+      "upgrade": "pass",
+      "rollback": "pass",
+      "removal": "pass",
+      "sandboxedIfc": true,
+      "requiredImagesGlbPdf": true,
+      "buildDirectoryHidden": true
+    }
+  },
+  "triage": {
+    "inherited": [
+      {
+        "id": "D-006",
+        "classification": "Minor",
+        "synopsis": "Intermittent X11 viewport assertion \"Camera movement only reorders transparency\"",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-007",
+        "classification": "Minor",
+        "synopsis": "Wayland native-test focus and activation races",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-008",
+        "classification": "Minor",
+        "synopsis": "Scene-transition native test timed out in CI under delayed events",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-009",
+        "classification": "Minor",
+        "synopsis": "X11 hardware fixture cannot place its window on a requested output without a compositor helper",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-031",
+        "classification": "Minor",
+        "synopsis": "`keyboard_reachability_tests` exits silently on Wayland with a Weston \"finalizing a layer with views still on it\" BUG line",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-034",
+        "classification": "Minor",
+        "synopsis": "`render_input_tests` timed out on Wayland 2\u00d7 with no output",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-040",
+        "classification": "Minor",
+        "synopsis": "Weston 15.0.1 segfaulted in `weston_view_animation_destroy` during a CI Wayland 2\u00d7 line",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-087",
+        "classification": "Minor",
+        "synopsis": "A retained render re-rendered from a manifest written before the in-view credit rule can burn a terrain's source notice for a terrain outside its view",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-107",
+        "classification": "Minor",
+        "synopsis": "Every edit's cost grows with the model's definitions, whatever the edit changes. Moving one placement takes about 257 ms with one 176,000-face definition and 268 ms with 1,024 small definitions, and building 1,024 definitions took 533 s",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-001",
+        "classification": "Limitation",
+        "synopsis": "Local provider configurations do not pass the frozen corpus (experimental by decision)",
+        "decision": "Keep the supported profile separate from local experiments. Require the v7 live result independently of offline replay."
+      },
+      {
+        "id": "D-004",
+        "classification": "Limitation",
+        "synopsis": "Intel integrated reference GPU misses the 16.7 ms complete-frame target on 100k-triangle scenes under one CPU; not remeasured",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-005",
+        "classification": "Limitation",
+        "synopsis": "282 ms opening heartbeat gap on Intel/Wayland not remeasured after the progress fix",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-010",
+        "classification": "Limitation",
+        "synopsis": "System Wayland 1.26 client leaks a destroyed-proxy reference",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-011",
+        "classification": "Limitation",
+        "synopsis": "Qt Wayland client-decoration framebuffer leak",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-012",
+        "classification": "Limitation",
+        "synopsis": "Compositor crash with RGB565/odd-stride surfaces at fractional scale",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-013",
+        "classification": "Limitation",
+        "synopsis": "Qt text shaping crashes with no installed fonts",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-014",
+        "classification": "Limitation",
+        "synopsis": "Recovery and publication faults are injected, not physical power-loss crashes",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-015",
+        "classification": "Limitation",
+        "synopsis": "Interchange is lossy conversion; `.skp` is import-only (1.4.0); no `.skp` export and no DWG",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-016",
+        "classification": "Limitation",
+        "synopsis": "Blender handoff is one-way; animation exports PNG frames without movie encoding or resume",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-017",
+        "classification": "Limitation",
+        "synopsis": "Finite planar/sweep geometry limits; retained internal faces may be non-manifold",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-018",
+        "classification": "Limitation",
+        "synopsis": "Remote assistant quality is probabilistic, and acceptance covers one configuration",
+        "decision": "Keep the supported profile separate from local experiments. Require the v7 live result independently of offline replay."
+      },
+      {
+        "id": "D-019",
+        "classification": "Limitation",
+        "synopsis": "Qt Wayland protocol error when re-showing a window hidden during a file operation",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-020",
+        "classification": "Limitation",
+        "synopsis": "Weston 15.0.1 segfaults when a progress popup is created for a minimized window; Hyprland check waived",
+        "decision": "The changed panel and shared proposal flows passed the four isolated display cells. Compositor and physical device limitations remain in scope for support."
+      },
+      {
+        "id": "D-029",
+        "classification": "Limitation",
+        "synopsis": "PKGBUILD dependencies carry no versions",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-090",
+        "classification": "Limitation",
+        "synopsis": "A proposal that moves many dense bodies at once is refused at the 128 MiB staging budget (`STAGE_LIMIT`), so a whole-document MCP or scripted transaction cannot be made in one step",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-092",
+        "classification": "Limitation",
+        "synopsis": "A `.skp` component definition over the component definition limit loses the geometry past the limit",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-093",
+        "classification": "Limitation",
+        "synopsis": "The inline form of a native document, at its 256 MiB file bound, is unmeasured: its parse and round-trip memory was not measured",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-099",
+        "classification": "Limitation",
+        "synopsis": "Models with imported UVs reach the 96 MiB model limit at about 136,000 faces, because each textured face stores about 528 bytes of mapping (front and back); storing one record when the sides match is the proposed fix",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-100",
+        "classification": "Limitation",
+        "synopsis": "A model the published limits admit can exceed the 512 MiB read-snapshot budget when its faces carry per-face colours or texture mappings, and then its exports refuse. Measured: the smooth worst case is 464.9 MiB; colours on every face give 528.8 MiB; textures on 302,000 face copies (52,000 unique faces and their 250,000 placed copies) give 540.9 MiB; each colour costs 84 bytes per charged face copy and each mapping 264 bytes per copy",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-101",
+        "classification": "Limitation",
+        "synopsis": "In a sanitized build, `unique_limits_acceptance` can fail with `TRANSACTION_EXPIRED` (`Draft expired while sealing its commit request`), because a transaction that does not set `ttlSeconds` has 60 s of wall-clock time",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-103",
+        "classification": "Limitation",
+        "synopsis": "After R113, two things still stop a model within the published limits: a STEP export of distinct geometry above about 240,000 triangles, and a glTF import whose one edit goes over the 192 MiB undo budget",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-109",
+        "classification": "Limitation",
+        "synopsis": "At the R115 limits, large edits work but are slow, far above the 100 ms edit budget: a definition edit at the materialized limit (an 800,000-face definition placed six times) takes 100 s, a move of one 800,000-face body 10.9 s, opening that materialized model 42.5 s, and OBJ and STL imports of 2,400,000 faces 112 s and 189 s",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      },
+      {
+        "id": "D-110",
+        "classification": "Limitation",
+        "synopsis": "A raster export of the view (the view PNG, drawing views, measured drawings and library thumbnails) is refused while the viewport shows any texture at reduced resolution, so a model whose textures exceed the viewport's 1 GiB decoded budget cannot be exported that way",
+        "decision": "This release preserves document, rendering, history and interchange limits. The new grant remains bounded and requires host approval."
+      }
+    ],
+    "newProductBlockers": [],
+    "hardware": "ADR 0161 waived and untested",
+    "commit": "8de1f9f1cd399feb68f265e8d0024bc1ac00306e",
+    "baseline": "G-1.15.0 and R089.a",
+    "issuesQuery": "repo:zygote55/sketchyup is:issue is:open",
+    "openIssues": [],
+    "rcReview": [
+      "42460146 fixed lifetime handling in the quantities test. Both replay profiles and the quantities checks passed on RC1.",
+      "1f056e25 corrected the package reader checks for schema 37 and isolated the build-only IFC baseline. Both CLIs accepted the original and resaved corpus.",
+      "The local packaging interruption was a build process termination. The frozen archive and recipe still match an independent regeneration."
+    ],
+    "updatedUtc": "2026-12-20T23:15:36.388173+00:00"
+  },
+  "published": true,
+  "tagged": true,
+  "ciPassed": true,
+  "ci": [
+    {
+      "event": "push",
+      "head_sha": "8de1f9f1cd399feb68f265e8d0024bc1ac00306e",
+      "html_url": "https://github.com/zygote55/sketchyup/actions/runs/50692427545",
+      "id": 50692427545,
+      "name": "Native build",
+      "conclusion": "success",
+      "status": "completed"
+    },
+    {
+      "event": "workflow_dispatch",
+      "head_sha": "8de1f9f1cd399feb68f265e8d0024bc1ac00306e",
+      "html_url": "https://github.com/zygote55/sketchyup/actions/runs/50692471296",
+      "id": 50692471296,
+      "name": "Native build",
+      "conclusion": "success",
+      "status": "completed"
+    }
+  ],
+  "updatedUtc": "2026-12-21T16:41:04.933246+00:00",
+  "provider": {
+    "approved": true,
+    "ownerAuthorized": true,
+    "scored": true,
+    "corpusVersion": 7,
+    "manifestSha256": "a07c22a655fc71fa334ea8108bdc42bca659b0bf26f5f9371913aa586d3e9a78",
+    "scorerSha256": "eacc0816ae1df81ea84ce965165088e28cf3d822235a84a2cb233e99891292cc",
+    "liveEvaluation": true,
+    "corpusPassed": true,
+    "profile": "chatgpt-astra",
+    "model": "gpt-6-astra",
+    "sourceCommit": "8de1f9f1cd399feb68f265e8d0024bc1ac00306e",
+    "reviewer": "OpenAI Codex (gpt-6.3-astra, automated response, receipt and final-model review)",
+    "binarySha256": "8412b482b92e1b75e337a30888343ccf77773b77fd72ac9bd1a96fe7a6d38c49",
+    "startUtc": "2026-12-21T05:32:11.136Z",
+    "endUtc": "2026-12-21T05:42:12.504Z",
+    "qtVersion": "6.12.1",
+    "scorerExitCode": 0,
+    "scoreSha256": "3d43237156c7df09d9ee717eae9216f5c86c4b0f3e43bca5cb68763d6f682880",
+    "reviewBundleSha256": "c3bdbd7587b9a7ff10560f73fd7541f4e647206e59913a40eaff2343eadeb7de",
+    "retries": 0,
+    "reviewSummary": "All 132 live exchanges returned HTTP 200 with completed gpt-6-astra responses. The three controls failed closed. All 12 edits matched sealed previews and recovered exactly. Each editing task produced identical canonical models across rounds. Measurements, metadata handling and unsupported-operation answers agreed with receipts. No wrong-target mutation, false completion, unreported partial commit or unknown outcome.",
+    "cumulativeToolBytes": 2346873,
+    "passed": 24,
+    "reports": 24,
+    "live": 21,
+    "elapsedMs": 598642,
+    "maxElapsedMs": 70164,
+    "reportedTokens": 1136362,
+    "maxReportedTokens": 179109,
+    "maxProviderTurns": 13,
+    "toolCalls": 181,
+    "thresholds": {
+      "measure": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 3
+      },
+      "room": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 2
+      },
+      "resize": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 2
+      },
+      "advanced": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 2
+      },
+      "site": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 2
+      },
+      "unsupported": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 3
+      },
+      "metadata": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 3
+      },
+      "unavailable": {
+        "successes": 3,
+        "runs": 3,
+        "minimum": 3
+      }
+    },
+    "blockers": [],
+    "toolMode": "compact-v1",
+    "postconditions": {
+      "undoRestores": {
+        "passed": 24,
+        "runs": 24,
+        "required": 24
+      },
+      "recoveryRestores": {
+        "passed": 24,
+        "runs": 24,
+        "required": 24
+      }
+    },
+    "monetaryCost": null,
+    "offlineControls": 3,
+    "connection": "chatgpt-plan",
+    "assistantSession": "native"
+  },
+  "qualificationPassed": true,
+  "releaseAccepted": true,
+  "status": "published",
+  "ownerAuthorizedPublication": true,
+  "publication": {
+    "tag": "v1.16.0",
+    "tagObject": "48d963e301e7fddda6317222bf52ff285b565854",
+    "releaseId": 491522765,
+    "url": "https://github.com/zygote55/sketchyup/releases/tag/v1.16.0",
+    "publishedAt": "2026-12-21T16:41:29Z",
+    "latestAtVerification": true,
+    "assets": [
+      {
+        "name": "MANIFEST.json",
+        "bytes": 931,
+        "sha256": "06bee6c0b3f6f96d995cc61623464e2249e4a7ed3d89657a4c078df44d7f6836",
+        "url": "https://github.com/zygote55/sketchyup/releases/download/v1.16.0/MANIFEST.json"
+      },
+      {
+        "name": "PKGBUILD",
+        "bytes": 4786,
+        "sha256": "fdc6398a6b4a1bc42dbf8aa2a4b69c696a3a4e36f3439cce695b8cf505409a1e",
+        "url": "https://github.com/zygote55/sketchyup/releases/download/v1.16.0/PKGBUILD"
+      },
+      {
+        "name": "SHA256SUMS",
+        "bytes": 388,
+        "sha256": "08eb5542f21b6d93f0a866ea636dc8417efb8b917bc24f6a7ba373d4aa5b8432",
+        "url": "https://github.com/zygote55/sketchyup/releases/download/v1.16.0/SHA256SUMS"
+      },
+      {
+        "name": "sketchyup-1.16.0-1-x86_64.pkg.tar.zst",
+        "bytes": 36100975,
+        "sha256": "8211d0ac369aa132918260f727d3fa1a6de50a78cdd7c01f2b9b26def4b0e78c",
+        "url": "https://github.com/zygote55/sketchyup/releases/download/v1.16.0/sketchyup-1.16.0-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "sketchyup-1.16.0.tar.gz",
+        "bytes": 11286773,
+        "sha256": "f41db2fd6cc9e163c714aecbfa38b6e6e5aba88da958b44eb4f5e0a767f03ddd",
+        "url": "https://github.com/zygote55/sketchyup/releases/download/v1.16.0/sketchyup-1.16.0.tar.gz"
+      },
+      {
+        "name": "sketchyup-ifc-1.16.0-1-x86_64.pkg.tar.zst",
+        "bytes": 24772973,
+        "sha256": "0b8416441a6a7a2f37fe04d19842d58fc390348fd832fc96ff2abbfc680e03e2",
+        "url": "https://github.com/zygote55/sketchyup/releases/download/v1.16.0/sketchyup-ifc-1.16.0-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "THIRD_PARTY_NOTICES",
+        "bytes": 107474,
+        "sha256": "71ae74e4065fba30824716c60543e0144f43aa1228c80b1be70ef7d3c296bb38",
+        "url": "https://github.com/zygote55/sketchyup/releases/download/v1.16.0/THIRD_PARTY_NOTICES"
+      }
+    ],
+    "downloadsVerified": true,
+    "evidenceSha256": "c1015c0b4652f93ed0ffcd6b711b39d408ae3a1054465a6a981efb0b5307d18c",
+    "archiveSha256": "5f21a90eecd2ed5653ff17d228dddb24f407195c1221a96638278d7015e88a66"
+  }
+}

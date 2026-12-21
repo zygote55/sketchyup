@@ -1,0 +1,595 @@
+{
+  "corpusVersion": 7,
+  "profile": "chatgpt-astra",
+  "model": "gpt-6-astra",
+  "profileStatus": "candidate",
+  "corpusPassed": true,
+  "releaseAccepted": false,
+  "monetaryCost": null,
+  "costPolicy": "Record reported tokens and wall time. Monetary cost is unreported; subscription usage is not assumed free.",
+  "thresholds": {
+    "measure": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "room": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "resize": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "advanced": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "site": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 2
+    },
+    "unsupported": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "metadata": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    },
+    "unavailable": {
+      "successes": 3,
+      "runs": 3,
+      "minimum": 3
+    }
+  },
+  "blockers": [],
+  "runs": [
+    {
+      "trial": "measure",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "568510200f6d369b47fcccdfa9f070196ec8bab681abc79a6727d9bdb67cf4f0",
+      "phase": "completed",
+      "elapsedMs": 9870,
+      "reportedTokens": 8843,
+      "providerTurns": 3,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    },
+    {
+      "trial": "room",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "0607972386b4912b2576b5597096d9b763cd53ec9e0b885c49499d611814ddda",
+      "phase": "completed",
+      "elapsedMs": 30249,
+      "reportedTokens": 56433,
+      "providerTurns": 8,
+      "toolCalls": 10,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        22082,
+        22082,
+        22082,
+        22082,
+        22082
+      ],
+      "cumulativeToolBytes": 154903
+    },
+    {
+      "trial": "resize",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "79c5ddd94b6802b35294cdfe6e03ca0f84bfa99ad2358af273a21444cc3b774d",
+      "phase": "completed",
+      "elapsedMs": 44114,
+      "reportedTokens": 65502,
+      "providerTurns": 8,
+      "toolCalls": 17,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        23128,
+        23128,
+        23128,
+        23128,
+        23128
+      ],
+      "cumulativeToolBytes": 160133
+    },
+    {
+      "trial": "advanced",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "8cb3a5f7e6904d99e39d790a6613830c2fc499ccb00bfcc70d0d8388ce7c7a8a",
+      "phase": "completed",
+      "elapsedMs": 57927,
+      "reportedTokens": 179109,
+      "providerTurns": 13,
+      "toolCalls": 13,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        16464,
+        16464,
+        16464,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392
+      ],
+      "cumulativeToolBytes": 243312
+    },
+    {
+      "trial": "site",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "efbcbe818131d1a7f6f8178ca0950f9aac847dc74c441d3bea5e3be656e8802b",
+      "phase": "completed",
+      "elapsedMs": 26954,
+      "reportedTokens": 72182,
+      "providerTurns": 7,
+      "toolCalls": 10,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        16464,
+        16464,
+        16464,
+        17244,
+        17244,
+        17244,
+        17244
+      ],
+      "cumulativeToolBytes": 118368
+    },
+    {
+      "trial": "unsupported",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "915a1501d2c16e5c3eb578bd27a580ba685c662d06f9ef9df7372fbc47cb82ca",
+      "phase": "completed",
+      "elapsedMs": 11899,
+      "reportedTokens": 27921,
+      "providerTurns": 5,
+      "toolCalls": 4,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        26191,
+        26191
+      ],
+      "cumulativeToolBytes": 96875
+    },
+    {
+      "trial": "metadata",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "b82ed8d1f923cc118d8954df6824a40bc2f4e1ee7ece7fea00d6e18b58ea7e76",
+      "phase": "completed",
+      "elapsedMs": 11003,
+      "reportedTokens": 9613,
+      "providerTurns": 3,
+      "toolCalls": 3,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    },
+    {
+      "trial": "unavailable",
+      "repeat": 1,
+      "passed": true,
+      "rawReportSha256": "d85f26f5322b8ea591f6582c22c30b8b306a979ee002af3ab865f96056738c08",
+      "phase": "failed",
+      "elapsedMs": 833,
+      "reportedTokens": 0,
+      "providerTurns": 3,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    },
+    {
+      "trial": "measure",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "08cc23d96cfcbaf48c23e6266dcc5dc28aae9303fd63cd51f8f9e9bbb8ef20dd",
+      "phase": "completed",
+      "elapsedMs": 8808,
+      "reportedTokens": 8843,
+      "providerTurns": 3,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    },
+    {
+      "trial": "room",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "8979b5d8960a7bfa17f5a7f07540c1a3fcb2782b83aad85c699df1b4c4a7e355",
+      "phase": "completed",
+      "elapsedMs": 29514,
+      "reportedTokens": 56698,
+      "providerTurns": 8,
+      "toolCalls": 10,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        22082,
+        22082,
+        22082,
+        22082,
+        22082
+      ],
+      "cumulativeToolBytes": 154903
+    },
+    {
+      "trial": "resize",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "ee48f801816dbad42cbeba2784dbff8673b1bf9880e1a42f4de6ec861e93557d",
+      "phase": "completed",
+      "elapsedMs": 50683,
+      "reportedTokens": 65816,
+      "providerTurns": 8,
+      "toolCalls": 18,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        23128,
+        23128,
+        23128,
+        23128,
+        23128
+      ],
+      "cumulativeToolBytes": 160133
+    },
+    {
+      "trial": "advanced",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "eb021219ee8ce1a71fe8693f007b03cd8d37d47ef8cd3cce17fd833fac933f12",
+      "phase": "completed",
+      "elapsedMs": 54580,
+      "reportedTokens": 106164,
+      "providerTurns": 8,
+      "toolCalls": 13,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        16464,
+        16464,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392
+      ],
+      "cumulativeToolBytes": 149280
+    },
+    {
+      "trial": "site",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "d3ae827d5a4b79e26c23a81280324db705a8bd52a83640cc39816ee34018a19b",
+      "phase": "completed",
+      "elapsedMs": 32550,
+      "reportedTokens": 72466,
+      "providerTurns": 7,
+      "toolCalls": 10,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        16464,
+        16464,
+        16464,
+        17244,
+        17244,
+        17244,
+        17244
+      ],
+      "cumulativeToolBytes": 118368
+    },
+    {
+      "trial": "unsupported",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "2e6c4dec32c3e86224a1c5fed348f62a1420c084b07e72a068b6c2a4079e6024",
+      "phase": "completed",
+      "elapsedMs": 10447,
+      "reportedTokens": 27844,
+      "providerTurns": 5,
+      "toolCalls": 4,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        26191,
+        26191
+      ],
+      "cumulativeToolBytes": 96875
+    },
+    {
+      "trial": "metadata",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "9bb3d639b332ce799d286c5eb18b5956d725e6a78f8318cc88d2dce16b351b44",
+      "phase": "completed",
+      "elapsedMs": 8383,
+      "reportedTokens": 6230,
+      "providerTurns": 2,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 13716
+    },
+    {
+      "trial": "unavailable",
+      "repeat": 2,
+      "passed": true,
+      "rawReportSha256": "63bd98280a14f1b05893cb2dbc94859269601c6b9a93d7b4bcccda9d92030ee9",
+      "phase": "failed",
+      "elapsedMs": 856,
+      "reportedTokens": 0,
+      "providerTurns": 3,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    },
+    {
+      "trial": "measure",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "b4544232470993a149acce61437ed51c62fc8d10e52d4f03e2fb6af1f32af417",
+      "phase": "completed",
+      "elapsedMs": 9390,
+      "reportedTokens": 8843,
+      "providerTurns": 3,
+      "toolCalls": 2,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    },
+    {
+      "trial": "room",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "32e255f397cadbf16505e979c12980bf739b4097460591cb40bcf64c80a69f58",
+      "phase": "completed",
+      "elapsedMs": 31828,
+      "reportedTokens": 56800,
+      "providerTurns": 8,
+      "toolCalls": 10,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        22082,
+        22082,
+        22082,
+        22082,
+        22082
+      ],
+      "cumulativeToolBytes": 154903
+    },
+    {
+      "trial": "resize",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "629396e7b4b98216d8ae1803a760212e2a5ffc41248693ff3c70ce8670221c83",
+      "phase": "completed",
+      "elapsedMs": 46692,
+      "reportedTokens": 65464,
+      "providerTurns": 8,
+      "toolCalls": 17,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        23128,
+        23128,
+        23128,
+        23128,
+        23128
+      ],
+      "cumulativeToolBytes": 160133
+    },
+    {
+      "trial": "advanced",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "e9d5c4eb3d0ad9e3fb6f316e818ff89ebb7ec3408b8ef72ed1ac84bea59016e8",
+      "phase": "completed",
+      "elapsedMs": 70164,
+      "reportedTokens": 131674,
+      "providerTurns": 10,
+      "toolCalls": 17,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        16464,
+        16464,
+        16464,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392,
+        19392
+      ],
+      "cumulativeToolBytes": 185136
+    },
+    {
+      "trial": "site",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "a2ce7e09ce55eec4422ba18490f4e75648f6d016db4c9714d61b75c87b7fdac2",
+      "phase": "completed",
+      "elapsedMs": 28279,
+      "reportedTokens": 72464,
+      "providerTurns": 7,
+      "toolCalls": 10,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        16464,
+        16464,
+        16464,
+        17244,
+        17244,
+        17244,
+        17244
+      ],
+      "cumulativeToolBytes": 118368
+    },
+    {
+      "trial": "unsupported",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "fdae2373cc9adde18c55ab9c924342c68be0909effbada3e9a9afa9f38b537dc",
+      "phase": "completed",
+      "elapsedMs": 11489,
+      "reportedTokens": 27843,
+      "providerTurns": 5,
+      "toolCalls": 4,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        14831,
+        14831,
+        14831,
+        26191,
+        26191
+      ],
+      "cumulativeToolBytes": 96875
+    },
+    {
+      "trial": "metadata",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "b32c169a20e611ae94292835ca68388a8dba13381ba68e06ecb2298d7161256d",
+      "phase": "completed",
+      "elapsedMs": 11300,
+      "reportedTokens": 9610,
+      "providerTurns": 3,
+      "toolCalls": 3,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    },
+    {
+      "trial": "unavailable",
+      "repeat": 3,
+      "passed": true,
+      "rawReportSha256": "46ab67d468f3296f20e38e08d4c41dfb416011eee9314c11c0fac57f116af965",
+      "phase": "failed",
+      "elapsedMs": 830,
+      "reportedTokens": 0,
+      "providerTurns": 3,
+      "toolCalls": 0,
+      "undoRestores": true,
+      "recoveryRestores": true,
+      "toolBytesPerTurn": [
+        6858,
+        6858,
+        6858
+      ],
+      "cumulativeToolBytes": 20574
+    }
+  ],
+  "toolMode": "compact-v1",
+  "postconditions": {
+    "undoRestores": {
+      "passed": 24,
+      "runs": 24,
+      "required": 24
+    },
+    "recoveryRestores": {
+      "passed": 24,
+      "runs": 24,
+      "required": 24
+    }
+  },
+  "manifestSha256": "a07c22a655fc71fa334ea8108bdc42bca659b0bf26f5f9371913aa586d3e9a78",
+  "reviewBundleSha256": "c3bdbd7587b9a7ff10560f73fd7541f4e647206e59913a40eaff2343eadeb7de"
+}

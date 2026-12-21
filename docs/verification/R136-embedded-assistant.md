@@ -1,4 +1,4 @@
-# Embedded assistant in the 1.16 development build
+# Embedded assistant in SketchyUp 1.16.0
 
 The desktop assistant starts with a small set of inspection and review
 tools. It can search the task's authorized catalog and load up to three
@@ -62,11 +62,13 @@ ctest --test-dir build/dev --output-on-failure \
 build/dev/provider_trial --corpus-version 7 --describe gpt-6-astra measure /tmp/measure-v7.json
 ```
 
-The trial executable defaults to v6 for historical comparisons. A 1.16
-release run must specify `--corpus-version 7` and use the matching v7
-manifest. The [release gate](../M10_ACCEPTANCE.md#1160-candidate) requires
-fresh owner approval at the frozen commit. No live evaluation was performed
-for this development record.
+## Live release evaluation
+
+The [v7 evaluation](R086p-rc1160-remote-evaluation.md) passed all 21 live
+trials and three offline controls on the [released commit](G-1.16.0.md).
+The trial executable defaults to v6 for historical comparisons. The release
+run used `--corpus-version 7` with the matching v7 manifest and fresh owner
+approval under the [release gate](../M10_ACCEPTANCE.md#1160-candidate).
 
 ## External MCP comparison
 

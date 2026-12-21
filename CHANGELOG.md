@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.16.0 — Unreleased
+## 1.16.0 — 2026-12-21
+
+Tag `v1.16.0` · [GitHub release](https://github.com/zygote55/sketchyup/releases/tag/v1.16.0) · [Release record](docs/verification/G-1.16.0.md)
 
 - The assistant can load tool groups for the current task, calculate model
   quantities and preview an optional parameter override for one placement.

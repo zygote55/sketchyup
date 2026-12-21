@@ -2,7 +2,7 @@
 
 The [1.15.0 release](verification/G-1.15.0.md) includes the
 [connected plan](verification/F09-wall-plan.md) and [linked revision](verification/F10-linked-plan.md).
-The separate A12 assistant surface remains outside this release.
+[SketchyUp 1.16.0](verification/G-1.16.0.md) adds A12, the embedded assistant’s task-specific tools, quantity checks and placement previews.
 
 The [support matrix](SUPPORT_MATRIX.md) describes shipped behavior.
 The [post-1.9.0 additions](#post-190-scope) describe the original proposals.

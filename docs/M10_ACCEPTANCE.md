@@ -511,7 +511,14 @@ above apply.
    Regenerate only the writer-dependent input hashes. A local development
    run cannot substitute for the release record.
 
-## 1.16.0 candidate
+<a id="1160-candidate"></a>
+
+## The 1.16.0 release
+
+[SketchyUp 1.16.0 shipped on 21 December 2026](verification/G-1.16.0.md).
+The [v7 evaluation](verification/R086p-rc1160-remote-evaluation.md)
+passed all 21 live trials and three offline controls at the tagged commit.
+The checks below applied to that candidate.
 
 Freeze the integrated commit, manifests and examples on main before
 qualification. Apply the common release gates above. In particular,
