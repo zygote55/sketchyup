@@ -221,7 +221,7 @@
       "configurePreset": "cli-only",
       "filter": {
         "include": {
-          "name": "^(agent_evaluation_matched_v1|agent_evaluation_matched_regressions_v1|compact_mcp|compact_render|compact_artifacts|compact_export|native_proposal|proposal_comparison|pdf_worker|pdf_worker_real|preview_projection|preview_worker|preview_worker_real|compact_targets|compact_steps|compact_drafts|installed_modeling|python_client|external_inspection|mcp_generated_contract|mcp_connection_tools|optional_capabilities)$"
+          "name": "^(agent_evaluation_matched_v1|agent_evaluation_matched_regressions_v1|compact_mcp|compact_render|compact_artifacts|compact_export|native_proposal|proposal_comparison|pdf_worker|pdf_worker_real|preview_projection|preview_worker|preview_worker_real|compact_targets|compact_steps|compact_drafts|installed_modeling|python_client|external_inspection|mcp_generated_contract|mcp_adapter|mcp_connection_tools|optional_capabilities)$"
         }
       },
       "output": {

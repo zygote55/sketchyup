@@ -45,32 +45,32 @@ void placementState(Body &body, const Body &placement) {
     body.locked = placement.locked;
     body.tag = placement.tag;
 }
-void bodyDifference(Edit &edit, const Document &doc, const std::map<Id, BodyPtr> &scene) {
-    std::set<Id> ids;
-    for (const auto &[id, body] : doc.bodies())
-        ids.insert(id);
-    for (const auto &[id, body] : scene)
-        ids.insert(id);
-    for (auto id : ids) {
-        const auto before = doc.bodies().contains(id) ? doc.bodies().at(id) : nullptr;
-        const auto after = scene.contains(id) ? scene.at(id) : nullptr;
-        if (before != after && (!before || !after || *before != *after))
-            edit.changes.push_back({id, before, after, {}, {}, {}, true});
+template <class Records, class Emit>
+void recordDifference(const Records &before, const Records &after, Emit emit) {
+    using Record = typename Records::mapped_type;
+    auto oldRecord = before.begin();
+    auto newRecord = after.begin();
+    while (oldRecord != before.end() || newRecord != after.end()) {
+        if (newRecord == after.end() ||
+            (oldRecord != before.end() && oldRecord->first < newRecord->first)) {
+            emit(oldRecord->first, oldRecord->second, Record{});
+            ++oldRecord;
+        } else if (oldRecord == before.end() || newRecord->first < oldRecord->first) {
+            emit(newRecord->first, Record{}, newRecord->second);
+            ++newRecord;
+        } else {
+            if (oldRecord->second != newRecord->second)
+                emit(oldRecord->first, oldRecord->second, newRecord->second);
+            ++oldRecord;
+            ++newRecord;
+        }
     }
 }
-template <class Records, class Changes>
-void recordDifference(const Records &before, const Records &after, Changes &changes) {
-    std::set<Id> ids;
-    for (const auto &[id, record] : before)
-        ids.insert(id);
-    for (const auto &[id, record] : after)
-        ids.insert(id);
-    for (auto id : ids) {
-        const auto a = before.contains(id) ? before.at(id) : nullptr;
-        const auto b = after.contains(id) ? after.at(id) : nullptr;
-        if (a != b)
-            changes.push_back({id, a, b});
-    }
+void bodyDifference(Edit &edit, const Document &doc, const std::map<Id, BodyPtr> &scene) {
+    recordDifference(doc.bodies(), scene, [&](Id id, const BodyPtr &before, const BodyPtr &after) {
+        if (!before || !after || *before != *after)
+            edit.changes.push_back({id, before, after, {}, {}, {}, true});
+    });
 }
 Id normalizeRoot(Document &draft, Id root) {
     const auto old = draft.bodies().at(root);
@@ -276,13 +276,13 @@ ChangeReport publish(Document &doc, const ComponentDefinitions &definitions,
     const auto &lineage = options.lineage;
     // Only the definitions the candidate changes or erases are validated in full: every other
     // definition is stored and was validated when it was stored (D-107, R117).
+    Edit edit{std::move(label), {}};
     std::set<Id> changedDefinitions;
-    for (const auto &[id, definition] : definitions)
-        if (!doc.definitions().contains(id) || doc.definitions().at(id) != definition)
-            changedDefinitions.insert(id);
-    for (const auto &[id, definition] : doc.definitions())
-        if (!definitions.contains(id))
-            changedDefinitions.insert(id);
+    recordDifference(doc.definitions(), definitions,
+                     [&](Id id, const DefinitionPtr &before, const DefinitionPtr &after) {
+                         changedDefinitions.insert(id);
+                         edit.definitions.push_back({id, before, after});
+                     });
     validateComponentDefinitionChanges(definitions, changedDefinitions, nextDefinition, doc.tags(),
                                        doc.nextTagId(), doc.materials(), doc.nextMaterialId(),
                                        doc.assets(), doc.nextAssetId());
@@ -377,7 +377,6 @@ ChangeReport publish(Document &doc, const ComponentDefinitions &definitions,
              projection.instances.at(root)->definition != binding->definition))
             throw std::runtime_error(
                 "Nested component changes require their definition's edit scope");
-    Edit edit{std::move(label), {}};
     edit.nextIdFloor = projection.next;
     edit.nextDefinitionFloor = nextDefinition;
     edit.nextComponentDriverFloor = nextDriver;
@@ -424,13 +423,12 @@ ChangeReport publish(Document &doc, const ComponentDefinitions &definitions,
             }
         }
     }
-    recordDifference(doc.definitions(), definitions, edit.definitions);
-    // Preserve pointer identity for unchanged bindings, avoiding spurious locked
-    // instance edits and unnecessary history entries during another definition edit.
-    for (auto &[root, binding] : projection.instances)
-        if (doc.instances().contains(root) && *doc.instances().at(root) == *binding)
-            binding = doc.instances().at(root);
-    recordDifference(doc.instances(), projection.instances, edit.instances);
+    recordDifference(doc.instances(), projection.instances,
+                     [&](Id root, const InstancePtr &before, const InstancePtr &after) {
+                         // Keep the stored binding if reprojection yields an equal value.
+                         if (!before || !after || *before != *after)
+                             edit.instances.push_back({root, before, after});
+                     });
     if (edit.changes.empty() && edit.definitions.empty() && edit.instances.empty())
         return {};
     if (options.parameterLocks)
@@ -534,7 +532,9 @@ void reserveRepeatBlocks(ComponentDefinition &definition, ComponentParameters &r
 ComponentResult createComponent(Document &doc, Id root, std::string name) {
     if (doc.instances().contains(root))
         throw std::runtime_error("This group is already a component instance");
-    Document draft = doc;
+    // Capture needs the current records and allocator floors. The scratch edits
+    // have their own history, and publish adds the single command to the live document.
+    auto draft = doc.readSnapshot();
     const auto geometry = normalizeRoot(draft, root);
     if (draft.bodies().at(root)->name != name) {
         const auto old = draft.bodies().at(root);

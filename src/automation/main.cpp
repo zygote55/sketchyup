@@ -138,6 +138,7 @@ int main(int argc, char **argv) {
     parser.addOption({"mcp-connect",
                       "Bridge stdio to an explicitly launched native inspection socket", "socket"});
     parser.addOption({"mcp", "Run the explicitly scoped local MCP stdio server"});
+    parser.addOption({"mcp-adapter", "Use the explicit 2025-11-25 MCP stdio adapter", "version"});
     parser.addOption({"profile", "Use the compact MCP profile inspect or automate", "profile"});
     parser.addOption({"grant-glb", "Grant compact Automate one new GLB destination", "file"});
     parser.addOption({"grant-sheet-pdf", "Grant compact Automate one new sheet PDF destination", "file"});
@@ -351,6 +352,25 @@ int main(int argc, char **argv) {
             std::cout << "sketchyup-cli " << SKETCHYUP_VERSION << '\n';
             return 0;
         }
+        auto mcpWire = sketchy::McpWireProtocol::Native;
+        if (parser.isSet("mcp-adapter")) {
+            if (parser.values("mcp-adapter").size() != 1 ||
+                parser.value("mcp-adapter") != sketchy::mcpAdapter20251125Version)
+                throw sketchy::InspectionError("INVALID_REQUEST",
+                                               "Specify --mcp-adapter 2025-11-25 once");
+            if (!parser.isSet("mcp") || parser.isSet("mcp-connect"))
+                throw sketchy::InspectionError("INVALID_REQUEST",
+                                               "--mcp-adapter requires the file-backed --mcp stdio server");
+            if (!parser.isSet("profile")) {
+                for (const auto &option : parser.optionNames())
+                    if (option != "mcp" && option != "mcp-adapter" && option != "input" &&
+                        option != "output" && option != "outcomes" && option != "new" &&
+                        option != "recover-latest")
+                        throw sketchy::InspectionError("INVALID_REQUEST",
+                                                       "Option is unavailable with --mcp-adapter");
+            }
+            mcpWire = sketchy::McpWireProtocol::Adapter20251125;
+        }
         const bool imagesGranted = parser.isSet("images");
         const bool glb = parser.isSet("grant-glb"), pdf = parser.isSet("grant-sheet-pdf");
         const bool asyncJob = imagesGranted || glb || pdf;
@@ -371,7 +391,8 @@ int main(int argc, char **argv) {
                 throw sketchy::InspectionError("INVALID_REQUEST",
                                                "Choose --mcp --profile inspect or automate");
             for (const auto &option : parser.optionNames())
-                if (option != "mcp" && option != "profile" && option != "input" && option != "images" &&
+                if (option != "mcp" && option != "mcp-adapter" && option != "profile" &&
+                    option != "input" && option != "images" &&
                     !(automate && (option == "outcomes" || option == "recover-latest" ||
                                    option == "grant-glb" || option == "grant-sheet-pdf" ||
                                    option == "output")))
@@ -412,13 +433,13 @@ int main(int argc, char **argv) {
                 sketchy::McpServer server(sketchy::compactMcpBackend(
                     session.document(), sketchy::CompactMcpProfile::Automate, &session,
                     parser.isSet("output"), imagesGranted, std::nullopt, std::move(destination)));
-                return sketchy::runMcpStream(server, input, output);
+                return sketchy::runMcpStream(server, input, output, mcpWire);
             }
             const auto document = sketchy::loadDocument(parser.value("input"));
             sketchy::McpServer server(
                 sketchy::compactMcpBackend(document, sketchy::CompactMcpProfile::Inspect, nullptr,
                                            false, imagesGranted));
-            return sketchy::runMcpStream(server, input, output);
+            return sketchy::runMcpStream(server, input, output, mcpWire);
         }
         // The full CLI can describe Blender's encoders synchronously. Compact
         // bindings only inspect the model and do not install this host probe.
@@ -1513,7 +1534,7 @@ int main(int argc, char **argv) {
                 throw sketchy::InspectionError("INPUT_ERROR", "Cannot open automation streams");
             if (parser.isSet("mcp")) {
                 sketchy::McpServer server(session);
-                return sketchy::runMcpStream(server, input, output);
+                return sketchy::runMcpStream(server, input, output, mcpWire);
             }
             return recipe ? recipe->run(session, output)
                           : sketchy::runAutomationStream(session, input, output);

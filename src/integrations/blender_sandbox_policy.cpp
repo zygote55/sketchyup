@@ -81,7 +81,7 @@ std::vector<sketchyup::sandbox::SyscallRule> syscalls() {
     // ADR 0183 section 5 (Blender). The calls are those of the four real runs on this machine
     // (probe, Cycles and EEVEE render, handoff, animation and presentation encode), taken without
     // the child processes that were refused: their union is 77 names. The sandboxed runs add
-    // fallocate and flock (a cold Mesa shader cache), and the CI runner adds statx. The rules that
+    // fallocate and flock (a cold Mesa shader cache), statx on CI and pread64 at startup. The rules that
     // follow are the choices.
     std::vector<sketchyup::sandbox::SyscallRule> rules;
     const auto allow = [&](std::initializer_list<const char *> names) {
@@ -94,6 +94,9 @@ std::vector<sketchyup::sandbox::SyscallRule> syscalls() {
            "getdents64", "getcwd",   "fchdir",        "mkdir",     "rmdir",      "rename",
            "unlink",     "unlinkat", "statfs",        "fcntl",     "ioctl",      "dup3",
            "pipe2",      "poll",     "epoll_create1", "epoll_ctl", "epoll_wait", "eventfd2"});
+    // glibc can read ELF program headers past its initial buffer (seen in the Debian 13 guest).
+    // As with read, the descriptor must already be open under the file policy.
+    allow({"pread64"});
     // statx and openat2: the sandboxed probe makes them on the CI runner (the ADR 0183 S5 notes,
     // CI runner heading). statx returns metadata that newfstatat already returns. openat2 opens a
     // path as openat does, under the same Landlock rules.

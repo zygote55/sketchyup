@@ -99,7 +99,7 @@ one transaction; adopted native before/after fixtures are also included.
 See the [recipe contract](decisions/0027-transaction-recipes.md) and
 `--recipe-capabilities`. A local MCP stdio client can use `--mcp` with the same
 explicit document/outcome options. The server reads one JSON-RPC object per line.
-Every request needs the protocol version and client capabilities in `params._meta`.
+By default, every request needs the protocol version and client capabilities in `params._meta`.
 Send `server/discover`, then `tools/list` with the same metadata.
 
 ```jsonl
@@ -116,8 +116,13 @@ has a runnable discovery, transaction, save and reconnect example. For the
 running build's options, use `--mcp-capabilities`. Claude Code 2.1.346 and Codex
 CLI 0.177.3 completed discovery and listing at `2026-07-28` with SketchyUp
 CLI 1.9.0 and [listed the five compact Inspect tools](verification/R131-compact-client-handshakes.md)
-in the development build. Cursor remains untested. Clients that send only `initialize` cannot
-connect. See the [client handshake record](verification/R123-client-handshakes.md)
+in the development build.
+
+For Cursor CLI, use `--mcp-adapter 2025-11-25` with the file-backed
+`--mcp` server. This switches to `initialize` followed by
+`notifications/initialized` and supports tool listing and calls. The
+[connection guide](MCP_CONNECTION.md) includes configuration and diagnostics.
+For the default protocol, see the [client handshake record](verification/R123-client-handshakes.md)
 and [MCP contract](decisions/0028-local-mcp.md).
 
 For actual desktop selection and camera inspection, launch an explicit native

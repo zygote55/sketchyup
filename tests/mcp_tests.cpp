@@ -189,7 +189,14 @@ void send(QFile &writer, const QByteArray &bytes) {
     check(writer.write(bytes) == bytes.size(), "Write mock MCP request bytes");
 }
 
-void checkRenderCancellation() {
+void checkRenderCancellation(McpWireProtocol protocol) {
+    const bool adapter = protocol == McpWireProtocol::Adapter20251125;
+    const auto toolCall = [adapter](QJsonValue id, const QString &name) {
+        auto request = callRequest(id, name, {});
+        if (adapter)
+            request["params"] = QJsonObject{{"name", name}, {"arguments", QJsonObject{}}};
+        return frame(request);
+    };
     enum class Stop { Notification, InputEof, OutputDisconnect };
     for (const auto stop : {Stop::Notification, Stop::InputEof, Stop::OutputDisconnect}) {
         QFile input, writer, outputReader, outputWriter;
@@ -217,9 +224,9 @@ void checkRenderCancellation() {
                 };
                 const auto matching = notification(id);
                 const auto partial = matching.size() / 2;
-                send(writer, notification("other") + frame(callRequest(2, "model.render", {})) +
-                                 frame(callRequest(3, "model.summary", {})) + matching.first(partial));
-                check(!canceled() && capture.data().isEmpty() && !summaryCalls,
+                send(writer, notification("other") + toolCall(2, "model.render") +
+                                 toolCall(3, "model.summary") + matching.first(partial));
+                check(!canceled() && capture.data().count('\n') == int(adapter) && !summaryCalls,
                       "Read-ahead ignores unrelated IDs and partial frames and defers dispatch");
                 send(writer, matching.sliced(partial));
                 check(canceled(), "A complete notification with the active ID cancels the render");
@@ -237,16 +244,28 @@ void checkRenderCancellation() {
         backend.setRenderCanceled = [&](auto probe) { canceled = std::move(probe); };
         backend.close = [&] { closed = true; };
         McpServer server(std::move(backend));
-        send(writer, frame(callRequest(id, "model.render", {})));
+        if (adapter) {
+            const QJsonObject init{
+                {"protocolVersion", mcpAdapter20251125Version}, {"capabilities", QJsonObject{}},
+                {"clientInfo", QJsonObject{{"name", "test"}, {"version", "1"}}}};
+            send(writer, frame({{"jsonrpc", "2.0"}, {"id", 0}, {"method", "initialize"},
+                                {"params", init}}) +
+                             frame({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}));
+        }
+        send(writer, toolCall(id, "model.render"));
         auto &output = stop == Stop::OutputDisconnect ? static_cast<QIODevice &>(outputWriter)
                                                       : static_cast<QIODevice &>(capture);
-        const auto status = runMcpStream(server, input, output);
+        const auto status = runMcpStream(server, input, output, protocol);
         check(status == (stop == Stop::OutputDisconnect ? 1 : 0) && closed && !canceled &&
                   renderCalls == 1 && observedCancellation,
               "Canceled transport cleans up without launching a queued render");
         if (stop == Stop::OutputDisconnect)
             continue;
-        const auto lines = capture.data().split('\n');
+        auto lines = capture.data().split('\n');
+        if (adapter)
+            check(!lines.empty() && QJsonDocument::fromJson(lines.takeFirst()).object()
+                      ["result"].toObject()["protocolVersion"] == mcpAdapter20251125Version,
+                  "Adapter acknowledges initialize before handling renders");
         const auto first = QJsonDocument::fromJson(lines.first()).object();
         check(first["id"] == id && first["result"].toObject()["isError"].toBool(),
               "Canceled mock call returns one error with its original ID");
@@ -694,7 +713,8 @@ int main(int argc, char **argv) {
         QTemporaryDir files;
         check(files.isValid(), "MCP test storage");
         checkCatalogLimits();
-        checkRenderCancellation();
+        checkRenderCancellation(McpWireProtocol::Native);
+        checkRenderCancellation(McpWireProtocol::Adapter20251125);
         checkRenderInputLimit();
         checkRenderResponseLimit();
         checkContracts(files.path());

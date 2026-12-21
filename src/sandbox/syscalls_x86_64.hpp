@@ -30,6 +30,7 @@ inline constexpr SyscallNumber kX86_64Syscalls[] = {
     {"rt_sigprocmask", 14},
     {"rt_sigreturn", 15},
     {"ioctl", 16},
+    {"pread64", 17},
     {"readv", 19},
     {"writev", 20},
     {"access", 21},

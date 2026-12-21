@@ -6,6 +6,8 @@ namespace sketchy {
 inline constexpr int mcpToolLimit = 128;
 inline constexpr int mcpToolListBytes = 512 * 1024;
 inline constexpr const char *mcpProtocolVersion = "2026-07-28";
+inline constexpr const char *mcpAdapter20251125Version = "2025-11-25";
+enum class McpWireProtocol { Native, Adapter20251125 };
 QJsonArray mcpToolCatalog();
 QJsonObject mcpBaseCapabilities();
 QJsonObject mcpCapabilities();
@@ -44,7 +46,8 @@ class McpServer {
     bool closed_{}, active_{};
     double tokens_{120};
     StagingSession::Clock::time_point refilled_{StagingSession::Clock::now()};
-    friend int runMcpStream(McpServer &server, QIODevice &input, QIODevice &output);
+    friend int runMcpStream(McpServer &server, QIODevice &input, QIODevice &output,
+                            McpWireProtocol protocol);
     QJsonArray handle(const QJsonObject &request, const std::function<bool()> &renderCanceled,
                       bool renderBusy);
     QJsonArray dispatch(const QJsonObject &request, const std::function<bool()> &renderCanceled,
@@ -54,5 +57,6 @@ class McpServer {
     void updates(QJsonArray &messages);
     void owner() const;
 };
-int runMcpStream(McpServer &server, QIODevice &input, QIODevice &output);
+int runMcpStream(McpServer &server, QIODevice &input, QIODevice &output,
+                 McpWireProtocol protocol = McpWireProtocol::Native);
 } // namespace sketchy

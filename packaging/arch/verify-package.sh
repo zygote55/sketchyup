@@ -26,7 +26,7 @@ package_release=$(sed -n 's/^pkgrel=\([0-9][0-9]*\)$/\1/p' PKGBUILD)
 # Later pkgrels use the preceding pkgrel, patch releases use the preceding patch,
 # and the first pkgrel of x.y.0 uses the newest earlier published package.
 # Add each published release to this table, oldest first.
-released_packages=(0.1.0-3 1.0.0-1 1.0.1-1 1.1.0-1 1.1.1-1 1.2.0-1 1.3.0-1 1.4.0-1 1.5.0-1 1.6.0-1 1.6.1-1 1.7.0-1 1.8.0-1 1.9.0-1 1.15.0-1)
+released_packages=(0.1.0-3 1.0.0-1 1.0.1-1 1.1.0-1 1.1.1-1 1.2.0-1 1.3.0-1 1.4.0-1 1.5.0-1 1.6.0-1 1.6.1-1 1.7.0-1 1.8.0-1 1.9.0-1 1.15.0-1 1.16.0-1)
 for (( index = 1; index < ${#released_packages[@]}; index++ )); do
   (( $(vercmp "${released_packages[index]}" "${released_packages[index - 1]}") > 0 )) || {
     echo "released_packages is not in vercmp order at ${released_packages[index]}." >&2
@@ -83,6 +83,7 @@ declare -A known_release_sha256=(
   [sketchyup-1.8.0-1-x86_64.pkg.tar.zst]=d44e2f6632712232d889e5deec0e8178cc670df8def1502249a8fb571e21dd34
   [sketchyup-1.9.0-1-x86_64.pkg.tar.zst]=0e1911aa38c1be66d34b5677bf7b8fc007d7713261d8e4e84c693f974f0b0ce2
   [sketchyup-1.15.0-1-x86_64.pkg.tar.zst]=3ece5a8b9e9213c406c10c6c66c64da11657b2a0499c9e35effc31238ac381e6
+  [sketchyup-1.16.0-1-x86_64.pkg.tar.zst]=8211d0ac369aa132918260f727d3fa1a6de50a78cdd7c01f2b9b26def4b0e78c
 )
 prior_release_cli=
 if [[ -n ${SKETCHYUP_PRIOR_RELEASE_PACKAGE:-} ]]; then
@@ -108,7 +109,7 @@ if [[ -n ${SKETCHYUP_PRIOR_RELEASE_PACKAGE:-} ]]; then
   printf 'Prior release %s: %s\n' "$prior_archive" "$release_cli_version"
   candidate_check=()
 else
-  if [[ $package_version-$package_release == 1.16.0-1 ]]; then
+  if [[ $package_version-$package_release == 1.16.0-1 || $package_version-$package_release == 1.16.1-1 ]]; then
     echo "Set SKETCHYUP_PRIOR_RELEASE_PACKAGE to the published $prior_archive for this upgrade." >&2
     exit 1
   fi
@@ -269,7 +270,7 @@ if [[ -n $prior_release_cli ]]; then
   # The released CLI refuses, unchanged, every retained fixture newer than it reads, opens
   # unchanged a georeferenced save, and accepts a sheet-free save from the candidate.
   prior_reads=$("$prior_release_cli" --format-capabilities | jq -e '.readDocumentVersions | max')
-  if [[ $prior_version-$prior_release == 1.15.0-1 ]]; then
+  if [[ $prior_version-$prior_release == 1.15.0-1 || $prior_version-$prior_release == 1.16.0-1 ]]; then
     (( prior_reads >= 37 ))
   fi
   install -d -o builder -g builder /work/acceptance/prior-release
@@ -377,7 +378,7 @@ PYMODEL
   test -s /work/acceptance/prior-release/prism-17-glb/scene.glb
   cmp "$export_save" "$export_save.before"
   printf 'Prior release opened the 17-placement prism model unchanged and exported its GLB (598,212 triangles).\n'
-  # Check both wall schemas against the published reader. In particular, 1.15.0
+  # Check both wall schemas against the published reader. In particular, 1.15.0 and 1.16.0
   # must open both while 1.9.0 must refuse them. Either outcome leaves the bytes intact.
   wall_save=/work/acceptance/prior-release/walls.sketchyup
   runuser -u builder -- sketchyup-cli --script "$source_dir/examples/wall-plan.json" \

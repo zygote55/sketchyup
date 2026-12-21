@@ -33,6 +33,8 @@ def check_doctor(doctor, env, cli, model, prefix, root):
         "optionalHelpers": dict.fromkeys(("blender", "textGeometry", "extensions"), "unavailable"),
     }, report
 
+    adapted = json.loads(run(doctor, env, *argv, "--mcp-adapter", "2025-11-25"))
+    assert adapted == {**report, "protocolVersion": "2025-11-25"}, adapted
     error = run(doctor, env, *argv, "--protocol-version", "2025-11-25", status=4)
     assert "-32022" in error and "2026-07-28" in error, error
     assert "--cli" in run(doctor, env, "--cli", root / "missing", "--input", model, status=2)
@@ -66,6 +68,8 @@ def check_config(config, env, cli, model, root):
         server = {"command": str(cli), "args": inspect}
         if client == "claude-code":
             server["type"] = "stdio"
+        else:
+            server["args"] = inspect + ["--mcp-adapter", "2025-11-25"]
         assert report == {"mcpServers": {"sketchyup": server}}, report
     snippet = run(config, env, "--client", "codex", *argv)
     section, command, args = snippet.splitlines()
@@ -83,6 +87,10 @@ def check_config(config, env, cli, model, root):
     assert report["mcpServers"]["sketchyup"]["args"] == expected, report
     report = json.loads(run(config, env, *automate, "--output", output))
     assert report["mcpServers"]["sketchyup"]["args"] == expected + ["--output", str(output)], report
+    cursor = run(config, env, "--client", "cursor", *argv, "--profile", "automate",
+                 "--outcomes", outcomes, "--output", output)
+    assert json.loads(cursor)["mcpServers"]["sketchyup"]["args"] == expected + [
+        "--output", str(output), "--mcp-adapter", "2025-11-25"]
     assert not outcomes.exists() and not output.exists()
 
     outcomes.mkdir()

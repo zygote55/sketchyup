@@ -55,6 +55,8 @@ def main():
         if args.output is not None:
             argv.extend(["--output", str(args.output)])
 
+    if args.client == "cursor":
+        argv.extend(["--mcp-adapter", "2025-11-25"])
     if args.client == "codex":
         # JSON and TOML basic strings share the escapes emitted here.
         def toml_string(value):

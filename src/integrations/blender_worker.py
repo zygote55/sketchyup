@@ -40,8 +40,8 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 # The text chunks Blender writes into a PNG: the date, the times and the Cycles statistics.
 PNG_TEXT_CHUNKS = (b'tEXt', b'zTXt', b'iTXt')
 # Every stamp flag of the render settings is off, so a frame carries no stamped text (ADR 0173 §6),
-# except the credit note of a frame whose snapshot names one in stampCredits (R107.c2 and R107.c3,
-# ADR 0181 §3.3).
+# except the credit note selected by stampCredits or, for older snapshots, by the conservative
+# camera-volume check (ADR 0181 §3.3).
 STAMP_FLAGS = ('use_stamp_camera', 'use_stamp_date', 'use_stamp_filename', 'use_stamp_frame',
                'use_stamp_frame_range', 'use_stamp_hostname', 'use_stamp_labels', 'use_stamp_lens',
                'use_stamp_marker', 'use_stamp_memory', 'use_stamp_note', 'use_stamp_render_time',
@@ -88,9 +88,8 @@ CREDIT_NOTE_BYTE_LIMIT = 700
 
 
 def credit_note(manifest):
-    # The notices this frame burns in (R107.c3). The renderer states them in stampCredits, empty when it burns
-    # none. A manifest written before R107.c3 has only the scene's credits, and burns them as 1.5.0 did. Joined
-    # as the GLB's asset.copyright joins them. Refused, never cut short: a required credit stays whole.
+    # Joined as the GLB's asset.copyright joins them. Refused, never cut short: a required credit
+    # stays whole.
     credits = manifest['stampCredits'] if 'stampCredits' in manifest else manifest.get('credits')
     if credits is None:
         return ''
@@ -104,6 +103,68 @@ def credit_note(manifest):
     if len(note.encode('utf-8')) > CREDIT_NOTE_BYTE_LIMIT:
         raise WorkerError('invalid_snapshot', 'Snapshot credits exceed the frame note limit')
     return note
+
+
+def outside_camera_view(scene):
+    """Prove that every imported mesh is outside the render camera's volume."""
+    bpy.context.view_layer.update()
+    camera = scene.camera
+    try:
+        world_to_camera = camera.matrix_world.inverted()
+    except ValueError:
+        return False
+    lens = camera.data
+    frame = lens.view_frame(scene=scene)
+    planes = [(0, 0, -1, -lens.clip_start), (0, 0, 1, lens.clip_end)]
+    if lens.type == 'ORTHO':
+        left, right = min(p.x for p in frame), max(p.x for p in frame)
+        bottom, top = min(p.y for p in frame), max(p.y for p in frame)
+        planes += [(1, 0, 0, -left), (-1, 0, 0, right), (0, 1, 0, -bottom), (0, -1, 0, top)]
+    elif lens.type == 'PERSP' and all(p.z < 0 for p in frame):
+        left, right = min(-p.x / p.z for p in frame), max(-p.x / p.z for p in frame)
+        bottom, top = min(-p.y / p.z for p in frame), max(-p.y / p.z for p in frame)
+        planes += [(1, 0, left, 0), (-1, 0, -right, 0), (0, 1, bottom, 0), (0, -1, -top, 0)]
+    else:
+        return False
+    if not all(math.isfinite(value) for plane in planes for value in plane):
+        return False
+
+    camera_scale = max(1, *(abs(v) for v in camera.matrix_world.translation))
+    found_mesh = False
+    for obj in scene.objects:
+        if obj.type != 'MESH':
+            continue
+        found_mesh = True
+        if not obj.data.polygons:
+            return False
+        world = obj.matrix_world
+        corners = [Vector(corner) for corner in obj.bound_box]
+        # Blender reports eight identical (-1, -1, -1) corners when bounds are unavailable.
+        if all(corner == corners[0] for corner in corners):
+            return False
+        points = [world_to_camera @ (world @ corner) for corner in corners]
+        if not all(math.isfinite(value) for point in points for value in point):
+            return False
+        # Blender's transforms and bounds use floats. Keep credit near a plane, including when
+        # large translations cancel in camera space.
+        scale = max(camera_scale, *(abs(v) for v in world.translation),
+                    *(abs(v) for point in points for v in point),
+                    max(abs(v) for row in world.to_3x3() for v in row) *
+                    max(abs(v) for corner in corners for v in corner))
+        if not any(all(a * p.x + b * p.y + c * p.z + d <
+                       -1e-5 * (scale * (abs(a) + abs(b) + abs(c)) + abs(d)) for p in points)
+                   for a, b, c, d in planes):
+            return False
+    return found_mesh
+
+
+def render_credit_note(manifest, scene):
+    note = credit_note(manifest)
+    if not note or 'stampCredits' in manifest:
+        return note
+    # Legacy GLBs have no mapping from notices to meshes. Keep all credits
+    # unless every mesh can be excluded from the render.
+    return '' if outside_camera_view(scene) else note
 
 
 def progress(phase):
@@ -714,7 +775,7 @@ def render(request, directory):
     scene.render.use_stamp = False
     for flag in STAMP_FLAGS:
         setattr(scene.render, flag, False)
-    note = credit_note(manifest)
+    note = render_credit_note(manifest, scene)
     if note:
         scene.render.use_stamp = True
         scene.render.use_stamp_note = True

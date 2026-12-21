@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(SketchyUp VERSION 1.16.0 LANGUAGES CXX)
+project(SketchyUp VERSION 1.16.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -1624,6 +1624,9 @@ if(SKETCHYUP_BUILD_CLI)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/compact_drafts_test.py"
       --cli $<TARGET_FILE:sketchyup-cli> --root "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(compact_drafts PROPERTIES TIMEOUT 120)
+    add_test(NAME mcp_adapter COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_adapter_test.py" $<TARGET_FILE:sketchyup-cli>)
+    set_tests_properties(mcp_adapter PROPERTIES TIMEOUT 120)
     add_test(NAME mcp_connection_tools COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_connection_tools_test.py"
       $<TARGET_FILE:sketchyup-cli> "${CMAKE_CURRENT_SOURCE_DIR}/examples/m5-room-before.sketchyup")

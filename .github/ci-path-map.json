@@ -550,6 +550,7 @@
       "why": "Harnesses most full-tier jobs share (the Wayland runner, the build-tree packing): run the full tier.",
       "paths": [
         "scripts/test-wayland.sh",
+        "scripts/test-weston.ini",
         "scripts/ci-pack-build.sh"
       ],
       "areas": [
@@ -560,7 +561,8 @@
       "why": "Harnesses one full-tier job runs: that job (and the development build it needs) runs in the fast tier.",
       "paths": [
         "tests/accessibility_bridge_test.py",
-        "scripts/test-keyboard-layout.sh"
+        "scripts/test-keyboard-layout.sh",
+        "scripts/test-weston.ini"
       ],
       "areas": [
         "job:audit"
@@ -713,6 +715,18 @@
         "slow-terrain",
         "slow-core",
         "slow-assistant"
+      ]
+    },
+    {
+      "why": "Shared Weston configuration covers both Wayland and keyboard layout",
+      "paths": [
+        "scripts/test-weston.ini"
+      ],
+      "areas": [
+        "build",
+        "native",
+        "job:audit",
+        "full"
       ]
     },
     {

@@ -161,6 +161,13 @@ bool matchesComponentProjection(const Body &expected, const Body &actual) {
     return comparable == expected;
 }
 namespace {
+void checkDefinitionLimits(const ComponentSize &size, LimitClass limit, std::string_view operation,
+                           const ComponentDefinition &definition, Id id) {
+    const auto counts = limitCounts(size);
+    if (!exceededLimit(counts, limit).empty())
+        checkLimits(counts, limit, operation,
+                    definitionLimitContext(definition.name, id));
+}
 // The checks one definition needs. `geometry` is false for a definition the edit does not change:
 // it was validated when it was stored, so only its cheap checks run (identity, sizes, and nested
 // references, which may name a definition the edit erased).
@@ -192,12 +199,12 @@ void checkDefinitionRecords(const ComponentDefinitions &definitions, const std::
         ComponentSize own;
         for (const auto &[member, body] : definition->members)
             add(own, sizeOf(*body));
-        checkLimits(limitCounts(own), LimitClass::ComponentDefinition, "Component definition",
-                    definitionLimitContext(definition->name, id));
+        checkDefinitionLimits(own, LimitClass::ComponentDefinition, "Component definition",
+                              *definition, id);
         // Definition members count once toward the unique geometry limits.
         add(stored, own);
-        checkLimits(limitCounts(stored), LimitClass::UniqueGeometry, "Component definition",
-                    definitionLimitContext(definition->name, id));
+        checkDefinitionLimits(stored, LimitClass::UniqueGeometry, "Component definition",
+                              *definition, id);
         if (!changed || changed->contains(id)) {
             // Reuse authoritative geometry, topology, curve, guide, hierarchy and
             // world-bound validation instead of accepting a looser prototype format.
@@ -279,12 +286,11 @@ std::map<Id, ComponentSize> componentExpansionSizes(const ComponentDefinitions &
                 size.depth = depth;
             add(total, size);
             boundedDepth(total, definition);
-            checkLimits(limitCounts(total), LimitClass::Placement, "Component expansion",
-                        definitionLimitContext(definition.name, id));
+            checkDefinitionLimits(total, LimitClass::Placement, "Component expansion", definition,
+                                  id);
         }
         total.placements += 1;
-        checkLimits(limitCounts(total), LimitClass::Placement, "Component expansion",
-                    definitionLimitContext(definition.name, id));
+        checkDefinitionLimits(total, LimitClass::Placement, "Component expansion", definition, id);
         visiting.erase(id);
         sizes[id] = total;
         return total;
@@ -391,15 +397,12 @@ void validateInstances(const ComponentDefinitions &definitions, const ComponentI
     // Defensive bound; Document reports the D06 placement diagnostic first.
     if (instances.size() > DocumentLimits::materialized.placements)
         throw std::runtime_error("Too many component instances");
-    std::set<Id> owned, roots;
-    for (const auto &[root, instance] : instances) {
+    std::set<Id> owned;
+    for (const auto &[root, instance] : instances)
         validateInstance(definitions, instances, scene, baseline, root, instance, owned, variants);
-        roots.insert(root);
-    }
-    auto parents = owned;
-    parents.insert(roots.begin(), roots.end());
     for (const auto &[id, body] : scene)
-        if (parents.contains(body->parent) && !owned.contains(id))
+        if ((owned.contains(body->parent) || instances.contains(body->parent)) &&
+            !owned.contains(id))
             throw std::runtime_error("Unbound geometry inside a component instance");
 }
 } // namespace

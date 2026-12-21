@@ -49,11 +49,13 @@ int main(int argc, char **argv) {
     qputenv("XDG_CONFIG_HOME", files.path().toUtf8());
     qputenv("XDG_DATA_HOME", files.path().toUtf8());
     QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
     QSettings preferences("SketchyUp", "SketchyUp");
     preferences.setValue("recoverySeconds", 0);
     preferences.setValue("render/blenderPath", files.path() + "/absent");
     try {
         {
+            std::cerr << "Native render: opening model window and setup\n";
             Window window;
             window.resize(1200, 850);
             window.show();
@@ -98,6 +100,9 @@ int main(int argc, char **argv) {
                   "Absent Blender check completes");
             check(!start->isEnabled() && status->text().contains("unavailable"),
                   "Missing executable gives setup state");
+            setup->activateWindow();
+            check(QTest::qWaitForWindowFocused(setup),
+                  "Render setup owns keyboard focus before Escape");
             QTest::keyClick(setup, Qt::Key_Escape);
             check(!setup->isVisible(), "Setup closes by keyboard");
             const auto before = encodeDocument(doc);
@@ -136,7 +141,9 @@ int main(int argc, char **argv) {
             QTest::qWait(20);
             check(setup->rect().contains(start->mapTo(setup, start->rect().bottomRight())),
                   "Primary controls remain visible in short setup sheet");
+            check(QTest::qWaitForWindowFocused(setup), "Short render setup owns keyboard focus");
             setup->hide();
+            std::cerr << "Native render: checking cancellation and worker failures\n";
             RenderOptions settings;
             settings.settings = {128, 128, 4, 0};
             if (!qEnvironmentVariableIsEmpty("SKETCHYUP_RENDER_FOCUS"))
@@ -166,6 +173,7 @@ int main(int argc, char **argv) {
             check(QTest::qWaitFor([&] { return !panel.active(); }, 10000), "Running job canceled");
             check(encodeDocument(doc) == before && doc.history().total == history,
                   "Render and cancellation preserve document and undo");
+            std::cerr << "Native render: checking captured revision and result tabs\n";
             worker.executable = executable("success");
             const auto real = qEnvironmentVariable("SKETCHYUP_BLENDER_TEST");
             if (!real.isEmpty()) {
@@ -236,6 +244,7 @@ int main(int argc, char **argv) {
                       "Subsequent render completes");
             }
             check(tabs->count() == 3, "Only two result tabs are retained");
+            std::cerr << "Native render: checking HDR, Eevee and Blender handoff\n";
             action->trigger();
             path->setText(executable("success"));
             probe->click();
@@ -261,6 +270,7 @@ int main(int argc, char **argv) {
             environmentPath->setText(hdrPath);
             environmentStrength->setValue(.75);
             environmentRotation->setValue(90);
+            check(QTest::qWaitForWindowFocused(setup), "HDR render setup owns keyboard focus");
             start->click();
             check(panel.active() && !setup->isVisible(),
                   "Native HDR setup captures asynchronous job");
@@ -295,6 +305,7 @@ int main(int argc, char **argv) {
             probe->click();
             check(QTest::qWaitFor([&] { return start->isEnabled(); }),
                   "Explicit Eevee device probe enables preview");
+            check(QTest::qWaitForWindowFocused(setup), "Eevee render setup owns keyboard focus");
             start->click();
             check(QTest::qWaitFor([&] { return !panel.active(); }, 10000),
                   "Native Eevee preview completes");
@@ -342,6 +353,7 @@ int main(int argc, char **argv) {
             check(tabs->count() == 1 && !panel.latest(), "Result close releases result");
             tabs->tabCloseRequested(0);
             check(tabs->count() == 1, "Model tab cannot close");
+            std::cerr << "Native render: checking the Jobs window and concurrent queue\n";
             panel.showJobs();
             auto *jobs = window.findChild<QDialog *>("renderJobs");
             auto *jobList = jobs->findChild<QTreeWidget *>("renderJobList");
@@ -408,6 +420,7 @@ int main(int argc, char **argv) {
             panel.start(settings, worker, false);
             check(QTest::qWaitFor([&] { return !panel.active(); }),
                   "Leave verified image for window restart");
+            std::cerr << "Native render: checking animation export and cancellation\n";
             SceneSnapshot animationScene;
             animationScene.camera = SceneCamera{};
             const auto sceneA = createScene(doc, "Animation A", animationScene);
@@ -443,6 +456,12 @@ int main(int argc, char **argv) {
                 auto *sheet = window.findChild<QDialog *>("animationSetup");
                 if (!sheet)
                     return;
+                sheet->activateWindow();
+                if (!QTest::qWaitForWindowFocused(sheet)) {
+                    std::cerr << "Animation setup did not receive keyboard focus\n";
+                    sheet->reject();
+                    return;
+                }
                 auto *fps = sheet->findChild<QSpinBox *>("animationFps");
                 auto *transition = sheet->findChild<QDoubleSpinBox *>("animationTransition");
                 auto *hold = sheet->findChild<QDoubleSpinBox *>("animationHold");
@@ -480,9 +499,12 @@ int main(int argc, char **argv) {
             check(encodeDocument(doc) == animationBefore && doc.history().total == animationHistory,
                   "Native animation leaves model and history unchanged");
             check(doc.markSaved(doc.saveStamp()), "Mark disposable fixture saved before closing");
-            window.close();
+            std::cerr << "Native render: closing the first model window\n";
+            jobs->hide();
+            check(window.close(), "First render window closes before restart");
         }
         {
+            std::cerr << "Native render: reopening window and checking retained result\n";
             Window reopened;
             reopened.resize(1000, 750);
             reopened.show();
@@ -491,6 +513,8 @@ int main(int argc, char **argv) {
             auto &panel = *reopened.renderPanel();
             panel.showJobs();
             auto *jobs = reopened.findChild<QDialog *>("renderJobs");
+            check(jobs && QTest::qWaitForWindowFocused(jobs),
+                  "Reopened Jobs window owns keyboard focus");
             auto *list = jobs->findChild<QTreeWidget *>("renderJobList");
             check(list->topLevelItemCount() == 1 && list->topLevelItem(0)->text(0) == "completed",
                   "New window restores durable completed job");
@@ -501,10 +525,12 @@ int main(int argc, char **argv) {
                                         .contains("restored capture"),
                   "Restored image never claims current-session provenance");
             jobs->findChild<QPushButton *>("clearStoredRenders")->click();
-            reopened.close();
+            std::cerr << "Native render: closing the reopened window\n";
+            jobs->hide();
+            check(reopened.close(), "Reopened render window closes after the restart checks");
         }
         std::cout << "Native render setup, cancellation, revision capture, result and image save "
-                     "passed\n";
+                     "passed\n" << std::flush;
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

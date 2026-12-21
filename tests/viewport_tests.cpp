@@ -114,13 +114,16 @@ int main(int argc, char **argv) {
         check(view->renderStats().geometryUploads == uploads.geometryUploads &&
                   view->renderStats().transparencyUploads == uploads.transparencyUploads,
               "Stationary frames reuse GPU buffers");
+        uploads = view->renderStats();
         view->standardView(0);
-        frame(view);
-        auto navigated = view->renderStats();
-        // D-006: the failure has not reproduced, so a failing run keeps the counters that
-        // explain it: whether a frame was drawn at all, and what was uploaded during it.
-        if (navigated.geometryUploads != uploads.geometryUploads ||
-            navigated.transparencyUploads <= uploads.transparencyUploads)
+        // Capture the camera change synchronously, without dispatching unrelated window events
+        // between the baseline and the measured paint.
+        check(!view->grabFramebuffer().isNull(), "Camera movement framebuffer capture failed");
+        const auto navigated = view->renderStats();
+        const bool reordered = navigated.frames > uploads.frames &&
+                               navigated.geometryUploads == uploads.geometryUploads &&
+                               navigated.transparencyUploads > uploads.transparencyUploads;
+        if (!reordered)
             std::cerr << "Camera movement counters: frames " << uploads.frames << " -> "
                       << navigated.frames << ", geometry " << uploads.geometryUploads << " -> "
                       << navigated.geometryUploads << ", transparency "
@@ -131,9 +134,7 @@ int main(int argc, char **argv) {
                       << navigated.rebuildMs << ", size " << view->width() << "x" << view->height()
                       << ", visible " << view->isVisible() << ", renderer " << view->rendererReady()
                       << '\n';
-        check(navigated.geometryUploads == uploads.geometryUploads &&
-                  navigated.transparencyUploads > uploads.transparencyUploads,
-              "Camera movement only reorders transparency");
+        check(reordered, "Camera movement only reorders transparency");
         view->standardView(1);
         view->setBodyOpacity(front, 1);
         view->setBodyOpacity(back, 1);
@@ -200,6 +201,12 @@ int main(int argc, char **argv) {
             view->setMinimumSize(160, 160);
             view->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
             const auto placementHelper = qEnvironmentVariable("SKETCHYUP_TEST_OUTPUT_HELPER");
+            const bool xcb = QGuiApplication::platformName() == "xcb";
+            const bool placeBeforeFullscreen = xcb && placementHelper.isEmpty();
+            const char *placement =
+                placeBeforeFullscreen ? "Qt move before fullscreen" : "Qt fullscreen request";
+            if (!placementHelper.isEmpty())
+                placement = "external test helper";
             for (auto *screen : QGuiApplication::screens()) {
                 QWidget output;
                 output.setWindowTitle("SketchyUp output test " + screen->name());
@@ -208,11 +215,37 @@ int main(int argc, char **argv) {
                 view->setParent(&output);
                 layout.addWidget(view);
                 output.winId();
-                output.windowHandle()->setScreen(screen);
-                // X11 outputs share a virtual desktop. setScreen alone does not
-                // move a window's coordinates into the requested output.
-                if (QGuiApplication::platformName() == "xcb")
-                    output.setGeometry(screen->geometry());
+                auto *window = output.windowHandle();
+                const auto onRequestedOutput = [&] {
+                    return window->screen() == screen &&
+                           (!xcb || screen->geometry().contains(window->geometry().center()));
+                };
+                const auto checkPlacement = [&](bool placed, const char *message) {
+                    if (!placed) {
+                        auto *actual = window->screen();
+                        std::cerr << "Output placement requested " << screen->name().toStdString()
+                                  << ", got " << (actual ? actual->name().toStdString() : "none")
+                                  << ", window " << window->width() << "x" << window->height()
+                                  << " at " << window->x() << "," << window->y() << '\n';
+                    }
+                    check(placed, message);
+                };
+                if (placeBeforeFullscreen) {
+                    // Let the window manager map a normal window, then request a move within
+                    // the virtual desktop. Fullscreen the window after the move is observed.
+                    const auto bounds = screen->geometry();
+                    output.resize(bounds.size() / 2);
+                    output.show();
+                    check(QTest::qWaitForWindowExposed(&output), "Output test window mapped");
+                    output.move(bounds.center() - QPoint(output.width() / 2, output.height() / 2));
+                    checkPlacement(
+                        QTest::qWaitFor(onRequestedOutput),
+                        "Window manager placed the normal window on the requested output");
+                } else {
+                    window->setScreen(screen);
+                    if (xcb)
+                        output.setGeometry(screen->geometry());
+                }
                 output.showFullScreen();
                 view->show();
                 check(QTest::qWaitForWindowExposed(&output), "Output test window exposed");
@@ -230,22 +263,32 @@ int main(int argc, char **argv) {
                     check(helper.exitStatus() == QProcess::NormalExit && helper.exitCode() == 0,
                           "Output placement helper failed");
                 }
-                QTest::qWait(300);
+                const auto fullscreenOnRequestedOutput = [&] {
+                    if (!window->isExposed() || !onRequestedOutput())
+                        return false;
+                    if (!xcb)
+                        return true;
+                    // Wait for the fullscreen size, allowing logical-pixel rounding on X11.
+                    const auto bounds = screen->geometry().size();
+                    return std::abs(window->width() - bounds.width()) <= 1 &&
+                           std::abs(window->height() - bounds.height()) <= 1;
+                };
+                checkPlacement(QTest::qWaitFor(fullscreenOnRequestedOutput),
+                               "Fullscreen window exposed on the requested output");
                 const auto outputFrame = frame(view);
                 const auto outputFormat = view->context()->format();
                 check(outputFormat.redBufferSize() >= 8 && outputFormat.greenBufferSize() >= 8 &&
                           outputFormat.blueBufferSize() >= 8,
                       "Each output context preserves eight-bit RGB channels");
-                check(output.windowHandle()->screen() == screen,
-                      "Compositor used the requested output");
+                checkPlacement(fullscreenOnRequestedOutput(),
+                               "Compositor used the requested output");
                 nearColor(sample(view, probe), opaque, "Pixels preserved across output transition");
                 check(view->pick(view->project(probe)).first == front,
                       "Picking aligned on target output");
                 check(view->renderStats().glError == 0, "No GL error across output transition");
                 transitions.append(QJsonObject{
                     {"screen", screen->name()},
-                    {"placement",
-                     placementHelper.isEmpty() ? "Qt fullscreen request" : "external test helper"},
+                    {"placement", placement},
                     {"effectiveScale", view->devicePixelRatioF()},
                     {"logicalWidth", view->width()},
                     {"logicalHeight", view->height()},

@@ -1313,11 +1313,13 @@ int main(int argc, char **argv) {
             check(report.open(QIODevice::WriteOnly) && report.write(bytes) == bytes.size(),
                   "Write focus report");
         }
-        std::cout << bytes.constData();
+        std::cout << bytes.constData() << std::flush;
         check(encodeContainer(window.document()) == content, "Focus sweep preserves content");
         check(missing.isEmpty(), "Every required control class was exercised");
         check(failures == 0, "Every focused control shows a >=3:1 indicator without layout shift");
         window.document().markSaved();
+        std::cerr << "Visible focus: closing audited window\n";
+        check(window.close(), "Audited window closes after the focus sweep");
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

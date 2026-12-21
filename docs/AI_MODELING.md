@@ -238,10 +238,12 @@ Against SketchyUp CLI 1.9.0 on Linux, Claude Code **2.1.346** (`claude mcp get`
 with temporary local registration) and Codex CLI **0.177.3** (stdio app-server
 `mcpServerStatus/list`) sent `server/discover` and `tools/list` at MCP
 **2026-07-28** successfully. Claude Code reported Connected and Codex listed
-67 tools. Cursor was unavailable, so its version and handshake are untested.
-These observations cover discovery and tool listing. A synthetic legacy
-`initialize` at `2025-11-25` returned `-32602`; `initialize` with current metadata
-returned `-32601`. Clients that only send `initialize` cannot connect.
+67 tools.
+
+With SketchyUp 1.16.1, Cursor CLI **2026.12.15-99da7c2** lists tools over
+file stdio using `--mcp-adapter 2025-11-25`. The [configuration generator](MCP_CONNECTION.md)
+adds the flag for Cursor. Without it, the default server refuses the client's
+`initialize` request. These client checks cover discovery and listing only.
 
 The headless catalog fits one page and rejects nonempty cursors. The stdio wire
 limits are 66 KiB per request, 1 MiB per response and 64 nesting levels. Headless

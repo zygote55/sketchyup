@@ -2172,6 +2172,10 @@ jobs:
           version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
           release=$(sed -n 's/^pkgrel=//p' packaging/arch/PKGBUILD)
           case "$version-$release" in
+            1.16.1-1)
+              prior=1.16.0
+              sha256=8211d0ac369aa132918260f727d3fa1a6de50a78cdd7c01f2b9b26def4b0e78c
+              ;;
             1.16.0-1)
               prior=1.15.0
               sha256=3ece5a8b9e9213c406c10c6c66c64da11657b2a0499c9e35effc31238ac381e6

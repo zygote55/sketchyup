@@ -1288,7 +1288,7 @@ What R107.c3 built: the in-view rule for the frame credit and for perspective sh
 - **Perspective sheet views** (`src/io/sheet_export.cpp`). A perspective view's notices are the terrain in its view, at the view frame's width-to-height ratio. To-scale and measured views keep their line rule.
 - **The batch manifest** keeps its top-level `credits`: the notices of the DEM terrain each keyframe scene shows, by the scene's own visibility. The manifest lists the sources the batch uses, so it does not change with the box.
 
-**The worker.** `blender_worker.py` stamps from `stampCredits` (`credit_note`), and the 1-to-8 and 700-byte checks apply to that key. An empty list burns nothing. A manifest with no `stampCredits` key, which a render written before R107.c3 has, falls back to its `credits`, so a retained 1.5.0 render keeps its note when it is rendered again.
+**The worker.** `blender_worker.py` stamps from `stampCredits` (`credit_note`). The 1-to-8 and 700-byte checks apply to that key. An explicit empty list suppresses the stamp. Older snapshots without the key follow the conservative rule in the R107.c3.1 notes below.
 
 **Choices beyond the design.**
 - **Stills and animation frames keep the 1.5.0 stamp.** `prepare` defaults to `CreditStamp::SceneNotices`: the notices of the terrain the scene shows, as 1.5.0 burned them. The render panel's still and the animation export call it that way, so their output is unchanged. The design's in-view rule was for presentation frames and perspective sheet views, and this keeps stills unchanged too. Whether a still should follow the view rule is an owner question, and it is the only frame path that still uses scene visibility.
@@ -1310,7 +1310,7 @@ What R107.c3 built: the in-view rule for the frame credit and for perspective sh
 
 **Measured.** All on the host, Arch Linux, Debug with `-g0`, Qt 6.12.0, Blender 5.2.2 LTS (`/usr/bin/blender`).
 - **Real worker, 512 × 384 DEM frame** (the 3DEP fixture, the fit camera for the view and a camera ten radii away looking further away for the other). Text-bright pixels (lightness above 180) in the top 24 rows: **379** with the note in view and the box on, **0** in view with the box off, and **0** looking away with the box on (the threshold is 50). A frame looking away has the same PNG bytes with the box on and off. The in-view frame's bytes differ from its box-off frame's.
-- **Legacy manifest.** A render written before R107.c3, opened from its files (`PreparedRender::open`), has no `stampCredits`. It burns its notice: 379 text-bright pixels, the same as the in-view frame.
+- **Legacy manifest.** The original in-view legacy test counted 379 text-bright pixels. The 1.16.1 checks also cover perspective and orthographic frames facing away from the model, and a mixed scene.
 - **Mutation check.** With the view test forced to credit every terrain, `presentation_export_tests` fails at "A frame looking away from the terrain neither lists nor burns a notice". The rule was restored and the suite passes.
 - **Cost of the rule.** Not measured. A prepared render now walks the vertices of the visible DEM bodies once more. The GLB export already walks them, and the per-frame budget (R099.f) was not re-measured.
 
@@ -1395,7 +1395,7 @@ What R107.c3.1 built: a still and an animation frame burn a DEM terrain's notice
 **Where it differs from the R107.c3 notes.**
 1. "Choices beyond the design", item 1, said stills and animation frames keep the scene rule, and that the view rule was an owner question. The owner has now answered it, and this reverses that item. That item stays as written, as history.
 2. `CreditStamp::SceneNotices` is removed (see above).
-3. **Retained renders keep the stamp they were prepared with.** A retained render is re-rendered from its stored manifest (`RenderJobStore::input`, `PreparedRender::open`). A manifest with `credits` but no `stampCredits` burns its `credits` again through the worker's fallback. That covers 1.5.0 renders, and stills prepared between R107.c3 and this change, which stamped the scene's notices. So a re-rendered still from before this change can carry a notice for a terrain outside its view. The retained manifest records the camera (`describeRenderCamera`), so the view test could be run again from the files. It is not built. This is a known gap.
+3. **Retained renders.** A retained render uses its stored manifest (`RenderJobStore::input`, `PreparedRender::open`). The 1.5.0 format had only scene-wide `credits`. Development stills from R107.c3 already had an explicit `stampCredits` selection. Starting in 1.16.1, if `stampCredits` is absent, the worker checks the loaded mesh bounds against the stored camera volume. It suppresses the old note only when it can exclude every mesh. Older files lack the mapping from credits to meshes, so even an unrelated mesh in view can keep the note. Uncertain bounds also keep it. The files and their recorded hashes stay intact.
 
 **Measured.** The pinned image `sketchyup-ci-pinned:r097a-ifc` (Qt 6.11.2, Blender 5.2.2 LTS at `/usr/bin/blender`), Debug, `--cpus=2 --memory=4g`. The DEM frame is 512 × 384 with the 3DEP fixture; the terrain is in view for the fit camera and behind a camera ten radii away for the other. Text-bright pixels (lightness above 180) in the top 24 rows, with the threshold at 50:
 - a still in view: **379**;

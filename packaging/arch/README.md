@@ -18,8 +18,8 @@ them; for the IFC helper they are `boost`, `eigen`, `opencascade` and `patchelf`
 scripts/package-source.sh /absolute/path/to/package-output
 cd /absolute/path/to/package-output
 makepkg
-sudo pacman -U sketchyup-1.16.0-1-x86_64.pkg.tar.zst
-sudo pacman -U sketchyup-ifc-1.16.0-1-x86_64.pkg.tar.zst   # optional: IFC helper
+sudo pacman -U sketchyup-1.16.1-1-x86_64.pkg.tar.zst
+sudo pacman -U sketchyup-ifc-1.16.1-1-x86_64.pkg.tar.zst   # optional: IFC helper
 ```
 
 The version has one source: `project(SketchyUp VERSION ...)` in `CMakeLists.txt`
@@ -43,17 +43,17 @@ Every registered CTest executable and installed application/helper still builds.
 The option defaults to `ON` for development and native CI; individual fixture
 targets remain explicitly buildable in either configuration.
 
-For repeatable acceptance of `1.16.0-1` without installing anything on the workstation, place
-the published `sketchyup-1.15.0-1-x86_64.pkg.tar.zst` in the package staging directory.
-The [1.15.0 release record](../../docs/verification/G-1.15.0.json) lists the asset URL and SHA-256.
+For repeatable acceptance of `1.16.1-1` without installing anything on the workstation, place
+the published `sketchyup-1.16.0-1-x86_64.pkg.tar.zst` in the package staging directory.
+The [1.16.0 release record](../../docs/verification/G-1.16.0.json) lists the asset URL and SHA-256.
 
 ```sh
 scripts/package-source.sh "$PWD/build/package-acceptance"
 cp packaging/arch/verify-package.sh build/package-acceptance/
-cp /path/to/sketchyup-1.15.0-1-x86_64.pkg.tar.zst build/package-acceptance/
+cp /path/to/sketchyup-1.16.0-1-x86_64.pkg.tar.zst build/package-acceptance/
 SKETCHYUP_CHECK_PACKAGE_DIR="$PWD/build/package-acceptance" \
   scripts/run-container-check.sh package-acceptance sketchyup-build:20261002 \
-  env SKETCHYUP_PRIOR_RELEASE_PACKAGE=/work/package/sketchyup-1.15.0-1-x86_64.pkg.tar.zst \
+  env SKETCHYUP_PRIOR_RELEASE_PACKAGE=/work/package/sketchyup-1.16.0-1-x86_64.pkg.tar.zst \
   bash /work/package/verify-package.sh
 docker cp sketchyup-check-package-acceptance:/work/acceptance build/package-evidence
 ```
@@ -87,7 +87,7 @@ scripts/run-container-check.sh viewport-check sketchyup-build:20261002 \
 
 Do not reuse earlier containers that bind the host's `/tmp` to `/capture`.
 The lifecycle harness requires a disposable Docker container and its explicit test flag.
-CI downloads the published `sketchyup-1.15.0-1-x86_64.pkg.tar.zst` for `1.16.0-1`
+CI downloads the published `sketchyup-1.16.0-1-x86_64.pkg.tar.zst` for `1.16.1-1`
 and passes its path as `SKETCHYUP_PRIOR_RELEASE_PACKAGE`. The script verifies the pinned
 SHA-256 and package name and version, builds the candidate, installs the published package
 with pacman and saves a model using its CLI. It then upgrades to the candidate, compares
@@ -113,7 +113,7 @@ With a published prior package, the script also checks the format downgrade wind
 of the prior CLI and passes it to the candidate's `check()` as `SKETCHYUP_PRIOR_CLI`.
 The released CLI must refuse retained fixtures newer than its advertised schemas without
 modifying them. It must accept the candidate's sheet-free save and open the schema-35
-georeferenced reference image unchanged. The 1.15.0 CLI must also open the connected wall
+georeferenced reference image unchanged. The 1.15.0 and 1.16.0 CLIs must also open the connected wall
 plan (schema 36) and the driving-rule example (schema 37) unchanged. The 1.9.0 CLI must
 refuse those two schemas and preserve the files. Tests in `check()` cover shared schemas
 27 through 35, including the schema-34 GeoTIFF terrain and the schema-35 reference image.

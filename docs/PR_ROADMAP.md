@@ -1865,7 +1865,7 @@ python3 scripts/generate-api-schemas.py --root . --cli build/dev/sketchyup-cli -
 
 #### R152 — Decide MCP client handshake compatibility and adapter boundary
 
-**Status:** [Decision drafted](decisions/0184-mcp-handshake-compatibility.md). **Track:** MCP and Architecture. **Scope:** A11. **UX:** —.
+**Status:** [Updated for the Cursor CLI handshake](decisions/0184-mcp-handshake-compatibility.md). **Track:** MCP and Architecture. **Scope:** A11. **UX:** —.
 
 **Requires:** [R120](#r120), [R123](#r123).
 
@@ -1913,7 +1913,7 @@ python3 scripts/generate-api-schemas.py --root . --cli build/dev/sketchyup-cli -
 
 #### R153 — Implement conditional versioned MCP handshake adapter
 
-**Status:** [Deferred for the measured clients](decisions/0184-mcp-handshake-compatibility.md). **Track:** MCP. **Scope:** A11. **UX:** —.
+**Status:** [Implemented in 1.16.1 for Cursor CLI file stdio](decisions/0184-mcp-handshake-compatibility.md). **Track:** MCP. **Scope:** A11. **UX:** —.
 
 **Requires:** [R152](#r152), [R128](#r128).
 
@@ -1949,7 +1949,7 @@ python3 scripts/generate-api-schemas.py --root . --cli build/dev/sketchyup-cli -
 
 #### R156 — Run matched end-to-end compact vs full benchmark gate
 
-**Status:** [Matched offline checks passed](verification/R156-file-agent.md). The [opt-in runner](../tests/agent_evaluation_v1/LIVE.md) is available. Live measurements remain open. **Track:** Evaluation and QA. **Scope:** A11. **UX:** —.
+**Status:** [Matched offline checks passed](verification/R156-file-agent.md). The [opt-in runner](../tests/agent_evaluation_v1/LIVE.md) is available. The owner excluded live model measurements from 1.16.1. No live comparison is claimed. **Track:** Evaluation and QA. **Scope:** A11. **UX:** —.
 
 **Requires:** [R130](#r130), [R134](#r134).
 
