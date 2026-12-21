@@ -19,29 +19,30 @@ case $1 in
 esac
 export LIBGL_ALWAYS_SOFTWARE=1 QT_SCALE_FACTOR=1
 unset QT_SCREEN_SCALE_FACTORS WAYLAND_DISPLAY
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 exec xvfb-run -a -s '-screen 0 1600x1000x24 -noreset' bash -c '
   set -uo pipefail
   platform=$1
-  shift
+  weston_config=$2
+  shift 2
   setxkbmap -model pc105 -layout "$SKETCHYUP_TEST_KEYBOARD_LAYOUT" || exit 3
   setxkbmap -query
   export SKETCHYUP_TEST_XTEST_DISPLAY=$DISPLAY
   if [[ $platform == xcb ]]; then
     QT_QPA_PLATFORM=xcb exec timeout 90s "$@"
   fi
+  if [[ ! -r $weston_config ]]; then
+    echo "Missing Weston test configuration: $weston_config" >&2
+    exit 2
+  fi
   runtime=$(mktemp -d)
   trap "rm -rf \"$runtime\"" EXIT
   export XDG_RUNTIME_DIR=$runtime WAYLAND_DISPLAY=wayland-layout QT_QPA_PLATFORM=wayland
   export SKETCHYUP_TEST_EXIT_FILE=$runtime/test-status
-  # D-040: Weston 15 show_input_panel_surface() destroys the input panel slide animation
-  # without cancelling its queued idle destroy, the only double destroy found for the CI crash in
-  # weston_view_animation_destroy. An empty input-method path starts no weston-keyboard (--no-config
-  # does not stop it); the same mitigation as scripts/test-wayland.sh. Typing here is XTest key
-  # injection into the client, not the input method.
-  printf "[input-method]\npath=\n" > "$runtime/weston.ini"
+  # Keyboard input is injected via XTest. Use the same animation-free session as the native suites.
   # Weston exits with zero even when its client fails; keep the client status.
   timeout 90s weston --backend=x11 --renderer=gl --width=1600 --height=1000 \
-    --idle-time=0 --socket="$WAYLAND_DISPLAY" --config="$runtime/weston.ini" --log="$runtime/weston.log" -- \
+    --idle-time=0 --socket="$WAYLAND_DISPLAY" --config="$weston_config" --log="$runtime/weston.log" -- \
     bash -c "\"\$@\"; status=\$?; echo \$status > \"\$SKETCHYUP_TEST_EXIT_FILE\"; exit \$status" \
     bash "$@"
   weston_status=$?
@@ -51,6 +52,10 @@ exec xvfb-run -a -s '-screen 0 1600x1000x24 -noreset' bash -c '
     exit 1
   fi
   test_status=$(cat "$SKETCHYUP_TEST_EXIT_FILE")
+  if [[ ! $test_status =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( test_status > 255 )); then
+    echo "Invalid client exit status from Weston test" >&2
+    exit 1
+  fi
   (( test_status == 0 )) || tail -40 "$runtime/weston.log" >&2
   exit "$test_status"
-' bash "$@"
+' bash "$1" "$script_dir/test-weston.ini" "${@:2}"

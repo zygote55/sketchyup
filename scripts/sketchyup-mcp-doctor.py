@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 from sketchyup_mcp_paths import add_model_arguments, check_model_arguments
 
 PROTOCOL = "2026-07-28"
+ADAPTER = "2025-11-25"
 MAX_REPLY = 1024 * 1024
 PROCESS_ERROR = 3
 PROTOCOL_ERROR = 4
@@ -63,7 +64,7 @@ def decode_object(raw, label):
     raise DiagnosticError(REPLY_ERROR, f"{label} did not return a bounded JSON object")
 
 
-def rpc_result(raw, request_id, method, protocol):
+def rpc_result(raw, request_id, method, protocol, adapter):
     reply = decode_object(raw, method)
     if (reply.get("jsonrpc") != "2.0" or type(reply.get("id")) is not int
             or reply["id"] != request_id):
@@ -71,16 +72,16 @@ def rpc_result(raw, request_id, method, protocol):
     error = reply.get("error")
     if isinstance(error, dict):
         code = error.get("code")
-        if method == "server/discover":
+        if method in ("server/discover", "initialize"):
             data = error.get("data")
             supported = data.get("supported") if isinstance(data, dict) else None
             versions = f" Server advertises {supported}." if isinstance(supported, list) else ""
             raise DiagnosticError(
-                PROTOCOL_ERROR, f"server/discover rejected MCP {protocol} (JSON-RPC {code})."
+                PROTOCOL_ERROR, f"{method} rejected MCP {protocol} (JSON-RPC {code})."
                 f"{versions} Use a client and CLI with the same MCP protocol.")
         raise DiagnosticError(REPLY_ERROR, f"{method} failed (JSON-RPC {code})")
     result = reply.get("result")
-    if not isinstance(result, dict) or result.get("resultType") != "complete":
+    if not isinstance(result, dict) or (not adapter and result.get("resultType") != "complete"):
         raise DiagnosticError(REPLY_ERROR, f"{method} did not return a complete result")
     return result
 
@@ -93,7 +94,7 @@ def tool_result(result, name):
     return value
 
 
-def check_mcp(cli, model, work, protocol):
+def check_mcp(cli, model, work, protocol, adapter):
     query = "entities.query"
     metadata = {"io.modelcontextprotocol/protocolVersion": protocol,
                 "io.modelcontextprotocol/clientCapabilities": {}}
@@ -104,19 +105,32 @@ def check_mcp(cli, model, work, protocol):
         ("tools/call", {"name": "model.inspect", "arguments": {
             "query": query, "arguments": {"limit": 1}}}),
     ]
-    requests = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": method,
-                                   "params": {"_meta": metadata, **params}}) + "\n"
-                       for index, (method, params) in enumerate(calls, 1))
-    output = run_cli(cli, work, ["--mcp", "--profile", "inspect", "--input", model],
-                     requests=requests.encode())
+    arguments = ["--mcp", "--profile", "inspect", "--input", model]
+    if adapter:
+        arguments += ["--mcp-adapter", protocol]
+        calls[0] = ("initialize", {"protocolVersion": protocol, "capabilities": {},
+                                   "clientInfo": {"name": "sketchyup-doctor", "version": "1"}})
+    requests = []
+    for index, (method, params) in enumerate(calls, 1):
+        requests.append({"jsonrpc": "2.0", "id": index, "method": method,
+                         "params": params if adapter else {"_meta": metadata, **params}})
+        if method == "initialize":
+            requests.append({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    wire = "".join(json.dumps(request) + "\n" for request in requests)
+    output = run_cli(cli, work, arguments, requests=wire.encode())
     replies = output.splitlines()
     if len(replies) != len(calls):
         raise DiagnosticError(REPLY_ERROR, "Expected four newline-delimited MCP replies")
     discovery, listing, summary_result, inspection_result = (
-        rpc_result(reply, index, method, protocol)
+        rpc_result(reply, index, method, protocol, adapter)
         for index, (reply, (method, _)) in enumerate(zip(replies, calls), 1))
     versions = discovery.get("supportedVersions")
-    if not isinstance(versions, list) or protocol not in versions:
+    if adapter:
+        capabilities = discovery.get("capabilities")
+        if (discovery.get("protocolVersion") != protocol or not isinstance(capabilities, dict)
+                or not isinstance(capabilities.get("tools"), dict)):
+            raise DiagnosticError(PROTOCOL_ERROR, f"Expected MCP {protocol} with tools")
+    elif not isinstance(versions, list) or protocol not in versions:
         raise DiagnosticError(PROTOCOL_ERROR, f"Discovery did not advertise MCP {protocol}")
     tools = listing.get("tools")
     if (not isinstance(tools, list) or "nextCursor" in listing
@@ -161,8 +175,10 @@ def check_helpers(cli, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_model_arguments(parser)
-    parser.add_argument("--protocol-version", default=PROTOCOL,
-                        help=f"MCP wire version to request (default {PROTOCOL})")
+    wire = parser.add_mutually_exclusive_group()
+    wire.add_argument("--mcp-adapter", choices=[ADAPTER], help="Check the initialize handshake")
+    wire.add_argument("--protocol-version", default=PROTOCOL,
+                      help=f"MCP wire version to request (default {PROTOCOL})")
     args = parser.parse_args()
     check_model_arguments(parser, args)
     if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args.protocol_version) is None:
@@ -170,7 +186,8 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="sketchyup-mcp-doctor-") as directory:
             work = Path(directory)
-            report = check_mcp(args.cli, args.input, work, args.protocol_version)
+            report = check_mcp(args.cli, args.input, work, args.mcp_adapter or args.protocol_version,
+                               adapter=bool(args.mcp_adapter))
             report["optionalHelpers"] = check_helpers(args.cli, work)
     except DiagnosticError as error:
         print(f"MCP check failed: {error}", file=sys.stderr)

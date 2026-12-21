@@ -15,6 +15,7 @@
 #include "core/components.hpp"
 #include "core/drawing_sheets.hpp"
 #include "core/scenes.hpp"
+#include "shortcut_focus.hpp"
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
@@ -38,11 +39,12 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QWindow>
 #include <algorithm>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <set>
-#include <thread>
 // R084.v: keyboard reachability of the tool rail, the main window's Tab cycle, the side tabs
 // and the reopened Render with Blender sheet (D-026). Real key events to the focused widget only.
 using namespace sketchy;
@@ -97,7 +99,9 @@ void paletteChoose(Window &window, const QString &label) {
         try {
             auto *query = dialog->findChild<QLineEdit *>("paletteQuery");
             auto *list = dialog->findChild<QListWidget *>("paletteResults");
-            check(query && list && QTest::qWaitFor([&] { return query->hasFocus(); }),
+            dialog->activateWindow();
+            check(query && list && QTest::qWaitForWindowFocused(dialog) &&
+                      QTest::qWaitFor([&] { return hasKeyboardFocus(*query); }),
                   "Command palette focuses its query field");
             // QTest types ASCII only; the list match below still uses the full label.
             QTest::keyClicks(query, QString(label).remove(QChar(0x2026)));
@@ -123,21 +127,21 @@ void paletteChoose(Window &window, const QString &label) {
         std::rethrow_exception(failure);
     check(handled, "Ctrl+K opened the command palette");
 }
-// After a sheet hides itself, Weston may leave no window active; synthetic input cannot
-// re-activate it, so map the window again (as the R084.u dialog audit does).
-void activate(QWidget &window) {
+// At fixture transitions, Weston's fake seat can be left without a focus window after a
+// transient hides. Request a fresh map once in that case.
+void focusModelWindow(QWidget &window) {
     window.activateWindow();
-    if (QTest::qWaitForWindowActive(&window, 2000))
+    if (QTest::qWaitForWindowFocused(&window, QDeadlineTimer(2000)))
         return;
-    for (int attempt = 0; attempt < 3 && !window.isActiveWindow(); ++attempt) {
-        window.hide();
-        window.show();
-        (void)QTest::qWaitForWindowExposed(&window, 5000);
-        window.activateWindow();
-        (void)QTest::qWaitForWindowActive(&window, 2000);
-        QTest::qWait(300);
-    }
-    check(window.isActiveWindow(), "Model window active again");
+    check(QGuiApplication::platformName().startsWith("wayland") &&
+              !QGuiApplication::focusWindow(),
+          "Model window regains keyboard focus (active widget " +
+              identity(QApplication::activeWindow()) + ")");
+    window.hide();
+    window.show();
+    check(QTest::qWaitForWindowExposed(&window), "Remapped model window exposed");
+    window.activateWindow();
+    check(QTest::qWaitForWindowFocused(&window), "Remapped model window has keyboard focus");
 }
 struct Fixture {
     Window &window;
@@ -403,7 +407,7 @@ void toolRail(Fixture &f) {
     timer.stop();
     check(chosen, "Arrow keys reach Pan in the overflow menu");
     f.expectTool(Viewport::Tool::Pan, "Enter on Pan in the overflow menu");
-    activate(window);
+    focusModelWindow(window);
     // The active tool is hidden in the overflow, so the rail's stop is its first tool.
     key(Qt::Key_F6, Qt::ShiftModifier);
     f.expectFocus(select, "Shift+F6 lands on the first tool when the active one overflows");
@@ -530,11 +534,8 @@ void renderReopen(Fixture &f, const QString &files) {
     probe->click();
     check(QTest::qWaitFor([&] { return render->isEnabled(); }, 20000),
           "Fake Blender check enables Render");
-    // The sheet's own keyboard focus, not qWaitForWindowActive(): QWindow::isActive() counts a
-    // transient child as active with its active parent, so it passed before the compositor
-    // activated the sheet (as in PR #340). The same holds for every dialog below.
     setup->activateWindow();
-    check(QTest::qWaitForWindowFocused(setup), "Render with Blender is active");
+    check(QTest::qWaitForWindowFocused(setup), "Render with Blender owns keyboard focus");
     // What a job start does: Render is disabled while it has focus and Qt moves focus on.
     render->setFocus();
     check(QTest::qWaitFor([&] { return render->hasFocus(); }),
@@ -546,7 +547,7 @@ void renderReopen(Fixture &f, const QString &files) {
     key(Qt::Key_Escape, Qt::NoModifier, true);
     check(QTest::qWaitFor([&] { return !setup->isVisible(); }), "Escape closes the sheet");
     render->setEnabled(true);
-    activate(window);
+    focusModelWindow(window);
     window.viewport()->setFocus();
     paletteChoose(window, "Render…");
     check(QTest::qWaitFor([&] { return setup->isVisible(); }), "Render with Blender reopens");
@@ -571,7 +572,7 @@ void renderReopen(Fixture &f, const QString &files) {
               ", status " + window.renderPanel()->status().toStdString() + ", active " +
               std::to_string(window.renderPanel()->active()) + ")");
     check(!setup->isVisible(), "Render closes the sheet");
-    activate(window);
+    focusModelWindow(window);
     // Model and Render tabs by keyboard, starting on the result page's first button.
     auto *save = tabs->currentWidget()->findChild<QPushButton *>("saveRender");
     save->setFocus();
@@ -595,46 +596,58 @@ void promptsReturnFocus(Fixture &f) {
     auto *viewport = window.viewport();
     auto ready = [&] {
         window.activateWindow();
-        check(QTest::qWaitForWindowActive(&window), "Window active before the prompt");
+        check(QTest::qWaitForWindowFocused(&window), "Window focused before the prompt");
         viewport->setFocus();
-        check(QTest::qWaitFor([&] { return viewport->hasFocus(); }), "Viewport focus");
-    };
-    auto answer = [](bool accept) {
-        auto *timer = new QTimer;
-        QObject::connect(timer, &QTimer::timeout, [timer, accept] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog || !dialog->isVisible() || dialog->objectName() == "fileOperationDialog")
-                return;
-            timer->stop();
-            timer->deleteLater();
-            accept ? dialog->accept() : dialog->reject();
-        });
-        timer->start(20);
+        check(QTest::qWaitFor([&] { return hasKeyboardFocus(*viewport); }), "Viewport focus");
     };
     auto returned = [&](const std::string &what) {
-        check(QTest::qWaitFor([&] { return window.isActiveWindow() && viewport->hasFocus(); }),
+        check(QTest::qWaitFor([&] {
+                  return window.isActiveWindow() && hasKeyboardFocus(*viewport);
+              }),
               what + " returns activation and focus to the viewport" + f.state());
     };
     for (const bool accept : {true, false}) {
         ready();
-        answer(accept);
+        bool promptFocused = false;
+        QTimer answer;
+        QObject::connect(&answer, &QTimer::timeout, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog || !dialog->isVisible() || dialog->windowTitle() != "Field of view")
+                return;
+            answer.stop();
+            dialog->activateWindow();
+            promptFocused = QTest::qWaitForWindowFocused(dialog);
+            if (promptFocused && accept)
+                dialog->accept();
+            else
+                dialog->reject();
+        });
+        answer.start(20);
         window.findChild<QAction *>("view.fov")->trigger();
+        answer.stop();
+        check(promptFocused, "Field of view prompt owns native focus before answering");
         returned(accept ? "Accepting Field of view…" : "Cancelling Field of view…");
     }
-    // The file-operation surface shows after 150 ms; this operation lasts longer.
+    // Keep the worker pending until the nonactivating progress surface is exposed, as in
+    // file_operation_input_tests. Its dismissal must return focus without a fixture request.
     ready();
-    bool shown = false;
+    std::promise<void> releaseWorker;
+    auto workerReady = releaseWorker.get_future();
     QTimer watch;
     QObject::connect(&watch, &QTimer::timeout, [&] {
         if (auto *surface = window.findChild<QDialog *>("fileOperationDialog");
-            surface && surface->isVisible())
-            shown = true;
+            surface && surface->isVisible() && surface->windowHandle() &&
+            surface->windowHandle()->isExposed()) {
+            watch.stop();
+            releaseWorker.set_value();
+        }
     });
     watch.start(5);
-    runFileOperation(&window, "Saving model…",
-                     [] { std::this_thread::sleep_for(std::chrono::milliseconds(600)); });
+    const auto observed = runFileOperation(
+        &window, "Saving model…",
+        [ready = std::move(workerReady)] { return ready.wait_for(std::chrono::seconds(10)); });
     watch.stop();
-    check(shown, "The file-operation surface was shown");
+    check(observed == std::future_status::ready, "The file-operation surface was exposed");
     returned("Closing the file-operation surface");
 }
 // R094.c (ADR 0166 §8): the Info tab's section headers, each parameter field, its reset
@@ -801,7 +814,8 @@ void sheetsWorkspace() {
     window.resize(1280, 900);
     window.show();
     check(QTest::qWaitForWindowExposed(&window), "Sheets window exposed");
-    activate(window);
+    window.activateWindow();
+    check(QTest::qWaitForWindowFocused(&window), "Sheets window owns keyboard focus");
     auto &doc = window.document();
     SceneSnapshot plan;
     plan.camera = SceneCamera{};
@@ -1077,7 +1091,9 @@ void sheetsWorkspace() {
         if (failure)
             std::rethrow_exception(failure);
         check(seen, "The palette opened File › Export sheets…");
-        check(QTest::qWaitFor([&] { return window.isActiveWindow() && sheetCanvas->hasFocus(); }),
+        check(QTest::qWaitFor([&] {
+                  return window.isActiveWindow() && hasKeyboardFocus(*sheetCanvas);
+              }),
               "Esc in the export dialog returns to the canvas, got " + identity(focused()));
     }
     key(Qt::Key_S, Qt::ControlModifier | Qt::AltModifier);
@@ -1085,6 +1101,8 @@ void sheetsWorkspace() {
               QTest::qWaitFor([&] { return window.viewport()->hasFocus(); }),
           "Ctrl+Alt+S returns to Model and its viewport");
     window.document().markSaved();
+    std::cerr << "Keyboard reachability: closing Sheets window\n";
+    check(window.close(), "Sheets window closes after the keyboard checks");
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -1099,19 +1117,21 @@ int main(int argc, char **argv) {
     format.setDepthBufferSize(24);
     sketchy::setDefaultViewportFormat(format);
     QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
     app.setOrganizationName("SketchyUp");
     app.setApplicationName("SketchyUp");
     QSettings().setValue("recoverySeconds", 0);
     // Never probe an installed Blender: opening the sheet checks the saved path first.
     QSettings("SketchyUp", "SketchyUp")
         .setValue("render/blenderPath", QDir(files.path()).filePath("absent-blender"));
+    std::cout << std::unitbuf;
     Window window;
     try {
         window.resize(1280, 900);
         window.show();
         check(QTest::qWaitForWindowExposed(&window), "Window exposed");
         window.activateWindow();
-        check(QTest::qWaitForWindowActive(&window), "Window active");
+        check(QTest::qWaitForWindowFocused(&window), "Window owns keyboard focus");
         window.demo(); // A model to render.
         window.document().markSaved();
         auto *rail = window.findChild<QToolBar *>("toolRail");
@@ -1140,7 +1160,8 @@ int main(int argc, char **argv) {
         componentsTab(f);
         std::cout << "Components tab: header, Show, one cards stop, values form and Esc passed\n";
         window.document().markSaved();
-        window.hide();
+        std::cerr << "Keyboard reachability: closing Model window\n";
+        check(window.close(), "Model window closes before Sheets checks");
         sheetsWorkspace();
         std::cout << "Sheets workspace: one sheet-rail stop, F6 regions, page tabs and Pages tree "
                      "passed\n";

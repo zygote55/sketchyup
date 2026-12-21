@@ -235,9 +235,10 @@ void testAttacks(const std::string &scratch) {
 
     const auto readInput = refused([&] {
         const int fd = open((input + "/scene.glb").c_str(), O_RDONLY);
-        return fd >= 0 ? 0 : 1;
+        char byte = 0;
+        return fd >= 0 && pread(fd, &byte, 1, 1) == 1 && byte == 'c' ? 0 : 1;
     });
-    check(!readInput.signaled && readInput.code == 0, "the input can be read");
+    check(!readInput.signaled && readInput.code == 0, "the input supports positional reads");
 
     const auto aborted = refused([] {
         std::abort();

@@ -733,6 +733,8 @@
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] *) exit 0 ;;
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] 1.15.0-1)
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] 1.16.0-1)
+[tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] 1.16.1-1)
+[tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] ;;
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] ;;
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] ;;
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] archive=sketchyup-$prior-1-x86_64.pkg.tar.zst
@@ -744,10 +746,12 @@
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] printf '%s  %s\n' "$sha256" "$package" | sha256sum -c -
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] printf 'path=%s\n' "$package" >> "$GITHUB_OUTPUT"
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] prior=1.15.0
+[tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] prior=1.16.0
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] prior=1.9.0
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] release=$(sed -n 's/^pkgrel=//p' packaging/arch/PKGBUILD)
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] sha256=0e1911aa38c1be66d34b5677bf7b8fc007d7713261d8e4e84c693f974f0b0ce2
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] sha256=3ece5a8b9e9213c406c10c6c66c64da11657b2a0499c9e35effc31238ac381e6
+[tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] sha256=8211d0ac369aa132918260f727d3fa1a6de50a78cdd7c01f2b9b26def4b0e78c
 [tier=full|package image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3; env: ] version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
 [tier=native image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3 options=--cap-add=SYS_PTRACE; env: QT_FORCE_STDERR_LOGGING=1 SHARD=${{ matrix.shard }}] python scripts/ci-run-lines.py run --jobs 3 --shard "$SHARD/2" .github/workflows/native.yml x11-1x "Native interaction and OpenGL tests"
 [tier=native image=sha256:51dd3d24f7fba779e7c471caeee7804c50e8c134ad948e19685a1c83a42facc3 options=--cap-add=SYS_PTRACE; env: QT_FORCE_STDERR_LOGGING=1] cmake --build --preset ci-fast --parallel "$(nproc)" --target $(python scripts/ci-run-lines.py targets .github/workflows/native.yml x11-1x "Native interaction and OpenGL tests")

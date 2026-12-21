@@ -23,6 +23,12 @@ if [[ -n ${SKETCHYUP_WAYLAND_CLIENT_LIBRARY:-} &&
   echo 'Private Wayland client library is missing.' >&2
   exit 2
 fi
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+weston_config=$script_dir/test-weston.ini
+if [[ ! -r $weston_config ]]; then
+  echo "Missing Weston test configuration: $weston_config" >&2
+  exit 2
+fi
 test_runtime=$(mktemp -d)
 trap 'rm -rf "$test_runtime"' EXIT
 export XDG_RUNTIME_DIR="$test_runtime"
@@ -44,20 +50,13 @@ export SKETCHYUP_TEST_EXIT_FILE="$test_runtime/test-status"
 # program's actual status independently, including missing/aborted executions.
 # On the deadline, test-deadline.sh prints every client thread's stack before stopping Weston.
 weston_status=0
-# D-040: Weston 15's show_input_panel_surface() destroys the input panel's slide animation
-# without cancelling its queued idle destroy, the only double destroy found for the CI crash in
-# weston_view_animation_destroy. An empty input-method path starts no weston-keyboard, so no
-# panel and no slide; no test uses the input method. The shell's own startup and close fades
-# are view animations too; the suites pass without them, so every shell animation is off.
-printf '[input-method]\npath=\n[shell]\nstartup-animation=none\nclose-animation=none\nfocus-animation=none\n' \
-  > "$test_runtime/weston.ini"
 # Weston 15 multiplies --width/--height by --scale, so 2x is 3200x2000 logical (6400x4000
 # device). The intended 3200x2000 device size cost +18 % wall time and +36 % CPU on 4 CPUs,
 # because a smaller output throttles frame callbacks less; see D-021 in R089a-defect-triage.md.
-"$(dirname "${BASH_SOURCE[0]}")/test-deadline.sh" "$test_deadline" weston --backend=headless --renderer=gl --fake-seat \
+"$script_dir/test-deadline.sh" "$test_deadline" weston --backend=headless --renderer=gl --fake-seat \
   --width="$((1600 * test_scale))" --height="$((1000 * test_scale))" \
   --scale="$test_scale" --idle-time=0 --socket="$WAYLAND_DISPLAY" \
-  --config="$test_runtime/weston.ini" --log="$test_runtime/weston.log" -- bash -c '
+  --config="$weston_config" --log="$test_runtime/weston.log" -- bash -c '
     if [[ -n ${SKETCHYUP_WAYLAND_CLIENT_LIBRARY:-} ]]; then
       export LD_LIBRARY_PATH="$SKETCHYUP_WAYLAND_CLIENT_LIBRARY${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
@@ -68,6 +67,8 @@ printf '[input-method]\npath=\n[shell]\nstartup-animation=none\nclose-animation=
   ' bash "$@" || weston_status=$?
 if (( weston_status == 124 )); then
   echo "Timed out after $test_deadline s: $*" >&2
+elif (( weston_status != 0 )); then
+  echo "Weston failed with status $weston_status: $*" >&2
 elif [[ ! -f "$SKETCHYUP_TEST_EXIT_FILE" ]]; then
   echo "Weston exited ($weston_status) without recording a test status: $*" >&2
 fi
@@ -76,6 +77,11 @@ if (( weston_status != 0 )) || [[ ! -f "$SKETCHYUP_TEST_EXIT_FILE" ]]; then
   exit 1
 fi
 test_status=$(cat "$SKETCHYUP_TEST_EXIT_FILE")
+if [[ ! $test_status =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( test_status > 255 )); then
+  echo "Weston recorded an invalid test status: $*" >&2
+  cat "$test_runtime/weston.log" >&2
+  exit 1
+fi
 if (( test_status > 128 )); then
   echo "Test killed by signal $(kill -l "$test_status" 2> /dev/null || echo $((test_status - 128))): $*" >&2
 elif (( test_status != 0 )); then

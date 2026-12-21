@@ -1,8 +1,8 @@
 # 0184 — MCP handshake compatibility
 
-**R152 decision. R153 is not required.** Keep MCP `2026-07-28` as the sole
-protocol version under [ADR 0028](0028-local-mcp.md). Both observed client
-builds use it directly. Leave the adapter gate closed for the observed matrix.
+**Decision updated for 1.16.1.** Keep MCP `2026-07-28` as the default
+under [ADR 0028](0028-local-mcp.md). Offer a separate file stdio adapter
+for the observed Cursor handshake.
 [R152](../PR_ROADMAP.md#r152), [R153](../PR_ROADMAP.md#r153).
 
 ## Observed compatibility
@@ -13,11 +13,25 @@ and Codex CLI 0.177.3 (`mcpServerStatus/list` through its app server) reported
 over stdio to installed SketchyUp CLI 1.9.0. Codex's driver sent `initialize`
 on its separate app-server connection. These client checks cover discovery and
 listing only. The installed walkthrough exercised model operations separately.
-Cursor was unavailable. Cursor, other client builds and the proposed compact
-binding remain untested. [R123 client matrix](../verification/R123-client-handshakes.md),
+Cursor was unavailable during those checks. [R123 client matrix](../verification/R123-client-handshakes.md),
 [CLI walkthrough](../AI_MODELING.md#connect-edit-and-reopen-over-stdio).
 
-## Negotiation and refusal
+## Cursor CLI and the 1.16.1 adapter
+
+Cursor CLI `2026.12.15-99da7c2` on Linux twice sent `initialize` with
+`protocolVersion: 2025-11-25` and no native request metadata. The default
+server returned `-32602`. This triggered R153. The client identified itself
+as `Cursor 1.0.0` on the wire. The installed build identifies the tested
+version more precisely. See [local verification](../verification/1.16.1-stabilization.md).
+
+The explicit `--mcp-adapter 2025-11-25` option selects a tools-only session.
+After `initialize` the client sends `notifications/initialized`. The adapter
+supports ping, listing, calls and cancellation. It translates envelopes for
+the existing dispatcher and omits the native result marker on replies.
+It does not provide resources, subscriptions or desktop access. Client
+capabilities cannot select a profile or add grants.
+
+## Default negotiation and refusal
 
 Validate `params._meta` protocol version and client capabilities on each request.
 `server/discover` advertises only `2026-07-28`. Discovery is optional for a
@@ -31,9 +45,9 @@ needs a build that speaks the advertised protocol.
 [R120 probes](../verification/R120-automation-audit.md),
 [R123 controls](../verification/R123-client-handshakes.md#synthetic-server-only-control).
 
-## Conditions for reopening R153
+## Conditions for additional adapters
 
-Reopen only when an installed target client with a known build reproducibly
+Extend only when an installed target client with a known build reproducibly
 requires a different handshake. Record the wire exchange and exact protocol
 version before selecting an explicit versioned adapter for full and compact.
 Keep version negotiation at the wire boundary. The launcher or native user

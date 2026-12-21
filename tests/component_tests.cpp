@@ -112,6 +112,43 @@ void leafEditsBesideUnchangedInstances() {
           "Redo restores edited placements while preserving unrelated geometry");
     validateComponentInstances(doc.definitions(), doc.instances(), doc.bodies());
 }
+void creationWithExistingHistory() {
+    Document doc;
+    for (int i = 0; i < 12; ++i)
+        createComponent(doc, square(doc), "Existing " + std::to_string(i));
+    const auto untouched = doc.instances().begin()->first;
+    setEntityState(doc, untouched, {}, true);
+    const auto binding = doc.instances().at(untouched);
+    const auto body = doc.bodies().at(untouched);
+    const auto raw = square(doc, 2);
+    const auto retired = createComponent(doc, raw, "Retired");
+    doc.undo();
+
+    const auto before = doc.bodies().at(raw);
+    const auto history = doc.history();
+    const auto revision = doc.revision();
+    Document::setFullValidationOracle(true);
+    rejects([&] { createComponent(doc, raw, std::string(1025, 'x')); },
+            "An invalid name rejects after staging the component frame");
+    check(doc.canRedo() && doc.revision() == revision && doc.bodies().at(raw) == before &&
+              doc.history().position == history.position,
+          "Failed staging preserves live geometry and redo history");
+    const auto created = createComponent(doc, raw, "Replacement");
+    const auto member = created.movedGeometry.at(raw);
+    check(created.definition > retired.definition && member > retired.movedGeometry.at(raw),
+          "Creation after undo respects the definition and body allocator floors");
+    check(doc.revision() == revision + 1 && !doc.canRedo() &&
+              doc.history().position == history.position + 1 && doc.worldArea(member, 5) == 4 &&
+              doc.instances().at(untouched) == binding && doc.bodies().at(untouched) == body,
+          "Creation adds one entry and reuses an unrelated locked placement's records");
+    doc.undo();
+    check(*doc.bodies().at(raw) == *before && !doc.bodies().contains(member),
+          "Undo restores the raw geometry after history-free staging");
+    doc.redo();
+    check(doc.instances().at(raw)->definition == created.definition && doc.worldArea(member, 5) == 4,
+          "Redo restores the new component and its transferred geometry");
+    Document::setFullValidationOracle(false);
+}
 void nestedUniqueness() {
     Document doc;
     const auto leaf = createComponent(doc, square(doc), "Leaf");
@@ -367,6 +404,7 @@ int main() {
         sharedEditsAndAxes();
         sharedHierarchyEdits();
         orphanedDefinitionDrops();
+        creationWithExistingHistory();
         std::cout
             << "Component creation, placement, replacement, nested uniqueness and undo passed\n";
     } catch (const std::exception &e) {

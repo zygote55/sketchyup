@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.16.1 — Unreleased
+
+- Cursor CLI can connect to the file-backed MCP server. The Cursor config
+  generator selects the new `2025-11-25` adapter. The default protocol and
+  permissions stay the same.
+- Component creation avoids copying the undo history into temporary drafts.
+- Older Blender snapshots skip the credit stamp when every mesh is outside
+  the camera view. The sandbox now permits positional reads for startup.
+- Native tests check repaint completion and window placement more precisely,
+  and preserve the client exit status when Weston shuts down.
+
+See the [local verification record](docs/verification/1.16.1-stabilization.md).
+
 ## 1.16.0 — 2026-12-21
 
 Tag `v1.16.0` · [GitHub release](https://github.com/zygote55/sketchyup/releases/tag/v1.16.0) · [Release record](docs/verification/G-1.16.0.md)

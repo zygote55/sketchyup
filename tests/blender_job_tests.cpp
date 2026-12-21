@@ -675,23 +675,57 @@ int main(int argc, char **argv) {
                     PreparedRender::prepare(RenderSnapshot::capture(terrain, demOptions)), real);
                 check(brightTopRows(stillInFrame->image) >= 50,
                       "A still in view burns its notice by default");
-                // A manifest written before R107.c3 names only the scene's credits. The worker
-                // burns them, as 1.5.0 did, so a retained render from 1.5.0 keeps its note when it
-                // is rendered again.
-                const auto legacyDirectory = files.filePath("legacy-render");
-                writeGlbExport(exportGlb(RenderSnapshot::capture(terrain, demOptions)),
-                               legacyDirectory);
-                const auto legacyBytes = read(legacyDirectory + "/manifest.json");
-                const auto legacy = PreparedRender::open(
-                    legacyDirectory,
-                    QString::fromLatin1(
-                        QCryptographicHash::hash(legacyBytes, QCryptographicHash::Sha256).toHex()));
-                check(!legacy->manifest().contains("stampCredits") &&
-                          legacy->manifest().value("credits") == QJsonArray{notice},
-                      "A manifest from before R107.c3 names only the scene's credits");
-                const auto legacyFrame = renderFrame(legacy, real);
-                check(brightTopRows(legacyFrame->image) >= 50,
-                      "A manifest from before R107.c3 burns its scene's notice, as 1.5.0 did");
+                // Recreate the pre-stamp manifest shape with today's GLB exporter.
+                const auto renderLegacy = [&](const char *name, const GlbExport &package) {
+                    const auto directory = files.filePath(name);
+                    writeGlbExport(package, directory);
+                    const auto bytes = read(directory + "/manifest.json");
+                    const auto legacy = PreparedRender::open(directory, hash(bytes));
+                    check(legacy->manifest().value("credits") == QJsonArray{notice} &&
+                              !legacy->manifest().contains("viewCredits") &&
+                              !legacy->manifest().contains("stampCredits"),
+                          "Legacy fixture provides only scene credits");
+                    const auto frame = renderFrame(legacy, real);
+                    check(frame->manifest.value("manifestSha256") == hash(bytes) &&
+                              read(directory + "/manifest.json") == bytes,
+                          "Legacy rerender preserves the original manifest and its identity");
+                    return frame;
+                };
+                const auto legacyFrame = renderLegacy(
+                    "legacy-facing", exportGlb(RenderSnapshot::capture(terrain, demOptions)));
+                check(legacyFrame->png == stillInFrame->png,
+                      "A legacy render with terrain in view keeps its credit");
+                const auto legacyAway = renderLegacy(
+                    "legacy-away", exportGlb(RenderSnapshot::capture(terrain, awayOptions)));
+                check(legacyAway->png == lookingOffFrame->png,
+                      "A legacy render with all meshes behind the camera has no credit stamp");
+
+                auto sideOptions = demOptions;
+                RenderCamera side;
+                side.orthographic = true;
+                side.yMag = radius;
+                side.farClip = 10 * radius;
+                side.position = fitted.target + Vec3{-2 * radius, 4 * radius, 0};
+                side.target = side.position + Vec3{14, 0, 0};
+                sideOptions.camera = side;
+                const auto legacySide = renderLegacy(
+                    "legacy-side", exportGlb(RenderSnapshot::capture(terrain, sideOptions)));
+                const auto sideOff = PreparedRender::prepare(
+                    RenderSnapshot::capture(terrain, sideOptions), CreditStamp::None);
+                check(!sideOff->manifest().contains("viewCredits") &&
+                          legacySide->png == renderFrame(sideOff, real)->png,
+                      "A legacy orthographic frame drops a credit outside its side planes");
+
+                const auto center = away.position + Vec3{radius, 0, 0};
+                terrain.addFace({{center + Vec3{0, -1, -1}, center + Vec3{0, -1, 1},
+                                  center + Vec3{0, 1, 1}, center + Vec3{0, 1, -1}}});
+                const auto mixed = RenderSnapshot::capture(terrain, awayOptions);
+                const auto legacyMixed = renderLegacy("legacy-mixed", exportGlb(mixed));
+                const auto mixedOff = PreparedRender::prepare(mixed, CreditStamp::None);
+                check(brightTopRows(legacyMixed->image) >= 50 &&
+                          legacyMixed->png != renderFrame(mixedOff, real)->png,
+                      "A legacy frame keeps the credit when a mesh could be terrain in view");
+
                 std::cout << "R107.c3 text-bright pixels in the top 24 rows: in view "
                           << brightTopRows(inViewFrame->image) << ", in view with the box off "
                           << brightTopRows(inViewOffFrame->image) << ", looking away "

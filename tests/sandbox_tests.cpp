@@ -102,6 +102,7 @@ void testTableMatchesCLibrary() {
         return listed && *listed == number;
     };
     check(matches("read", SYS_read), "read");
+    check(matches("pread64", SYS_pread64), "pread64");
     check(matches("write", SYS_write), "write");
     check(matches("writev", SYS_writev), "writev");
     check(matches("close", SYS_close), "close");

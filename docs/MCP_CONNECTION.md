@@ -58,9 +58,15 @@ worker, or the extension worker is checked without running the helper. Missing
 optional helpers do not block model inspection. The doctor starts no client
 application or provider and inspects no credentials.
 
-The default MCP wire version is `2026-07-28`. To reproduce an unsupported
-handshake, append `--protocol-version 2025-11-25`. The server reports
-`-32022` and its supported version. Legacy `initialize` has no adapter.
+The default MCP wire version is `2026-07-28`. For Cursor, append
+`--mcp-adapter 2025-11-25` to the doctor command above. It checks
+`initialize` and `notifications/initialized` before listing and calling tools.
+The same option works with the file-backed CLI in full, Inspect and Automate
+modes. It does not apply to a desktop socket or `--mcp-connect`.
+
+The separate doctor option `--protocol-version 2025-11-25` tests refusal on
+the default server. It returns `-32022` and the supported version. There is
+no automatic fallback.
 See [ADR 0184](decisions/0184-mcp-handshake-compatibility.md).
 
 | Doctor status | Meaning and next action |
@@ -87,7 +93,7 @@ stdout and performs only local path checks.
 | --- | --- |
 | `claude-code` | A stdio entry in the `mcpServers` JSON object for `.mcp.json`. [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp) |
 | `codex` | A `[mcp_servers.sketchyup]` TOML table for `config.toml`. [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configtoml-examples) |
-| `cursor` | A `mcpServers` JSON object for `.cursor/mcp.json`. [Cursor MCP configuration](https://cursor.com/guides/coding-agent-mcp) |
+| `cursor` | A `mcpServers` JSON object for `.cursor/mcp.json` with `--mcp-adapter 2025-11-25`. [Cursor MCP configuration](https://cursor.com/guides/coding-agent-mcp) |
 
 The default `inspect` profile grants read-only access to the input model. Use
 `--profile automate --outcomes /absolute/private-outcomes` to bind an explicit
@@ -115,8 +121,11 @@ namespace. Each tested build sent `server/discover` and `tools/list` using MCP
 | Codex CLI | 0.177.3 | 67 tools listed | Five tools listed |
 | Cursor | Unknown | Untested | Untested |
 
-The development CLI retains the 1.9.0 version string. Check its advertised
-tools before use. For a complete offline edit and recovery exercise, see
+In a separate 1.16.1 check, Cursor CLI `2026.12.15-99da7c2` on Linux
+listed 5 Inspect, 14 Automate and 72 full tools using the explicit adapter.
+This covered CLI discovery only. The Cursor desktop editor was not tested.
+
+For a complete offline edit and recovery exercise, see
 the [modeling quickstart](skills/sketchyup/SKILL.md). The source repository
 records client reproduction steps in `docs/verification/R123-client-handshakes.md`
 and `docs/verification/R131-compact-client-handshakes.md`.
